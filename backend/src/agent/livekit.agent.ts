@@ -5,224 +5,181 @@ import * as openai from "@livekit/agents-plugin-openai";
 import * as deepgram from "@livekit/agents-plugin-deepgram";
 
 import { connectDB } from "../config/mongodb.js";
-import { redisClient } from "../config/redis.js";
+import { connectRedis } from "../config/redis.js";
 
-import { RESTAURANT_AGENT_INSTRUCTIONS } from "./prompts.js";
-import { AgentFunctions } from "./functions.js";
+import { buildAgentInstructions, buildGreetingInstructions } from "./prompts.js";
+import { AgentFunctions, type AgentClientMessage } from "./functions.js";
 import { createAgentTools } from "./tools.js";
 
-import { analyticsService } from "../services/index.js";
+import { analyticsService, restaurantService } from "../services/index.js";
+
+/**
+ * LiveKit agent workers run separately from the Express server, so MongoDB
+ * and Redis must be connected inside this worker too. Both calls are
+ * idempotent: `prewarm` starts them while the process is idle and `entry`
+ * simply awaits whatever is still pending.
+ */
+const connectBackends = () => Promise.all([connectDB(), connectRedis()]);
+
+const loadRestaurantName = async () => {
+  try {
+    const restaurant = await restaurantService.getRestaurant();
+
+    return restaurant.name || "the restaurant";
+  } catch (error) {
+    console.warn("[AGENT RESTAURANT LOAD ERROR]", error);
+
+    return "the restaurant";
+  }
+};
 
 export default defineAgent({
-    entry: async (ctx) => {
-        /**
-         * LiveKit agent workers run separately from your Express server.
-         * So MongoDB and Redis must be connected inside this worker too.
-         */
-        await connectDB();
+  prewarm: async () => {
+    await connectBackends();
+  },
 
-        const deepgramApiKey = process.env.DEEPGRAM_API_KEY;
-        const groqApiKey = process.env.GROQ_API_KEY;
-        const groqModel =  process.env.GROQ_MODEL || "llama-3.1-8b-instant";
+  entry: async (ctx) => {
+    const deepgramApiKey = process.env.DEEPGRAM_API_KEY;
+    const groqApiKey = process.env.GROQ_API_KEY;
+    const groqModel = process.env.GROQ_MODEL || "llama-3.1-8b-instant";
 
-        if (!groqApiKey) {
-            throw new Error("GROQ_API_KEY is missing in .env");
-        }
+    if (!groqApiKey) {
+      throw new Error("GROQ_API_KEY is missing in .env");
+    }
 
-        if (!deepgramApiKey) {
-            throw new Error(
-                "DEEPGRAM_API_KEY is missing. Add it to backend/.env",
-            );
-        }
+    if (!deepgramApiKey) {
+      throw new Error("DEEPGRAM_API_KEY is missing. Add it to backend/.env");
+    }
 
-        if (!redisClient.isOpen) {
-            await redisClient.connect();
-        }
+    /**
+     * Join the LiveKit room while the database connections come up.
+     */
+    await Promise.all([connectBackends(), ctx.connect()]);
 
-        console.log("Agent DB connections ready");
+    console.log("Agent DB connections ready");
 
-        /**
-         * Join the LiveKit room.
-         */
-        await ctx.connect();
+    /**
+     * Your LiveKit room name is the Redis session ID.
+     */
+    const sessionId = ctx.room.name;
 
-        console.log("Waiting for participant...");
+    if (!sessionId) {
+      throw new Error("Session ID is missing from LiveKit room name");
+    }
 
-        const participant = await ctx.waitForParticipant();
+    console.log("Waiting for participant...");
 
-        console.log(`Participant joined: ${participant.identity}`);
+    /**
+     * Everything needed before the greeting runs in parallel.
+     */
+    const [participant, restaurantName] = await Promise.all([
+      ctx.waitForParticipant(),
+      loadRestaurantName(),
+      analyticsService.startSession(sessionId),
+    ]);
 
-        /**
-         * Your LiveKit room name is the Redis session ID.
-         */
-        const sessionId = ctx.room.name;
+    console.log(`Participant joined: ${participant.identity}`);
 
-        if (!sessionId) {
-            throw new Error(
-                "Session ID is missing from LiveKit room name",
-            );
-        }
+    /**
+     * Pushes small updates to the customer's browser over the room's
+     * data channel so the cart / order views refresh immediately.
+     */
+    const notifyClient = (message: AgentClientMessage) => {
+      const payload = new TextEncoder().encode(JSON.stringify(message));
 
-        /**
-         * Ensure analytics session exists.
-         */
-        try {
-            await analyticsService.startSession(sessionId);
-        } catch (error) {
-            console.warn("[ANALYTICS START ERROR]", {
-                sessionId,
-                error,
-            });
-        }
-
-        /**
-         * Create business function wrapper for this call.
-         */
-        const functions = new AgentFunctions({
+      ctx.room.localParticipant
+        ?.publishData(payload, { reliable: true, topic: "app" })
+        .catch((error) => {
+          console.warn("[AGENT DATA PUBLISH ERROR]", {
             sessionId,
+            type: message.type,
+            error,
+          });
         });
+    };
 
-        /**
-         * Load restaurant name for the greeting.
-         */
-        const restaurantResult = await functions.getRestaurant();
+    /**
+     * Create business function wrapper for this call.
+     */
+    const functions = new AgentFunctions({ sessionId, notifyClient });
 
-        const restaurant = restaurantResult.data as
-            | {
-                name?: string;
-            }
-            | undefined;
+    /**
+     * Define the restaurant assistant.
+     */
+    const agent = new voice.Agent({
+      instructions: buildAgentInstructions(restaurantName),
+      tools: createAgentTools(functions),
+    });
 
-        const restaurantName = restaurant?.name ?? "the restaurant";
+    /**
+     * STT → LLM → TTS pipeline.
+     */
+    const agentSession = new voice.AgentSession({
+      stt: new deepgram.STT({
+        apiKey: deepgramApiKey,
+        model: "nova-3",
+        language: "en",
+      }),
 
-        /**
-         * Register tools.
-         */
-        const tools = createAgentTools(functions);
+      llm: openai.LLM.withGroq({
+        apiKey: groqApiKey,
+        model: groqModel,
+        temperature: 0.2,
+      }),
 
-        /**
-         * Define the restaurant assistant.
-         */
-        const agent = new voice.Agent({
-            instructions: `
-${RESTAURANT_AGENT_INSTRUCTIONS}
+      tts: new deepgram.TTS({
+        apiKey: deepgramApiKey,
+        model: "aura-2-asteria-en",
+      }),
 
-CURRENT RESTAURANT:
-Restaurant name: ${restaurantName}
+      userAwayTimeout: 5 * 60 * 1000,
+    });
 
-CURRENT SESSION:
-Session ID: ${sessionId}
+    /**
+     * Real LiveKit/Groq token tracking. LiveKit reports cumulative
+     * totals, so only a changed total is written.
+     */
+    let lastSavedUsage = "";
 
-IMPORTANT:
-- Never tell the customer the session ID.
-- Never mention internal tools, MongoDB, Redis, APIs, LiveKit, or Gemini.
-- Never output function tags like <function=...>.
-- Never output raw JSON.
-- Always use menu tools before talking about menu items, prices, availability, or modifiers.
-- If the customer wants to add an item, call getMenuItem first.
-- If an item has required modifiers, ask the customer to choose them before calling addToCart.
-- Only call placeOrder after summarizing the cart and getting clear confirmation.
-`,
-            tools,
+    agentSession.on(voice.AgentSessionEventTypes.SessionUsageUpdated, (event) => {
+      for (const usage of event.usage.modelUsage) {
+        if (usage.type !== "llm_usage") continue;
+
+        const promptTokens = Number(usage.inputTokens ?? 0);
+        const completionTokens = Number(usage.outputTokens ?? 0);
+
+        if (promptTokens + completionTokens <= 0) continue;
+
+        const signature = `${promptTokens}:${completionTokens}`;
+
+        if (signature === lastSavedUsage) continue;
+
+        lastSavedUsage = signature;
+
+        void analyticsService.recordTokenUsage(sessionId, {
+          promptTokens,
+          completionTokens,
         });
+      }
+    });
 
-        /**
-         * STT → LLM → TTS pipeline.
-         */
-        const agentSession = new voice.AgentSession({
-            stt: new deepgram.STT({
-                apiKey: deepgramApiKey,
-                model: "nova-3",
-                language: "en",
-            }),
+    await agentSession.start({
+      agent,
+      room: ctx.room,
+      outputOptions: {
+        transcriptionEnabled: true,
+        syncTranscription: false,
+      },
+    });
 
-            llm: openai.LLM.withGroq({
-                apiKey: groqApiKey,
-                model: groqModel,
-                temperature: 0.2,
-            }),
+    console.log(`Pipeline voice agent started for session: ${sessionId}`);
 
-            tts: new deepgram.TTS({
-                apiKey: deepgramApiKey,
-                model: "aura-2-asteria-en",
-            }),
-
-            userAwayTimeout: 5 * 60 * 1000,
-        });
-
-        /**
-         * Real LiveKit/Groq token + LLM latency tracking.
-         */
-        agentSession.on(
-            voice.AgentSessionEventTypes.SessionUsageUpdated,
-            async (event: any) => {
-                try {
-                    const modelUsage = event?.usage?.modelUsage ?? [];
-
-                    for (const usage of modelUsage) {
-                        if (usage.type !== "llm_usage") continue;
-
-                        const promptTokens = Number(usage.inputTokens ?? 0);
-                        const completionTokens = Number(usage.outputTokens ?? 0);
-                        const totalTokens = promptTokens + completionTokens;
-
-                        if (totalTokens <= 0) continue;
-
-                        console.log("[LIVEKIT TOKEN SAVE]", {
-                            sessionId,
-                            promptTokens,
-                            completionTokens,
-                            totalTokens,
-                        });
-
-                        await analyticsService.recordTokenUsage(sessionId, {
-                            provider: usage.provider,
-                            model: usage.model,
-                            promptTokens,
-                            completionTokens,
-                            totalTokens,
-                            cachedPromptTokens: 0,
-                            durationMs: 0,
-                            ttftMs: 0,
-                        });
-                    }
-                } catch (error) {
-                    console.warn("[LIVEKIT USAGE ANALYTICS ERROR]", {
-                        sessionId,
-                        error,
-                    });
-                }
-            },
-        );
-
-        await agentSession.start({
-            agent,
-            room: ctx.room,
-            outputOptions: {
-                transcriptionEnabled: true,
-                syncTranscription: false,
-            },
-        });
-
-        console.log(
-            `Pipeline voice agent started for session: ${sessionId}`,
-        );
-
-        /**
-         * Initial greeting.
-         */
-        agentSession.generateReply({
-            instructions: `
-Greet the customer now.
-
-Say:
-"Welcome to ${restaurantName}. How may I help you today? You can ask to hear the menu or place an order."
-
-Keep it short and natural.
-Do not read the menu yet.
-Do not mention internal IDs.
-`,
-            allowInterruptions: true,
-        });
-    },
+    /**
+     * Initial greeting.
+     */
+    agentSession.generateReply({
+      instructions: buildGreetingInstructions(restaurantName),
+      allowInterruptions: true,
+    });
+  },
 });

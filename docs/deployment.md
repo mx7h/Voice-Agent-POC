@@ -22,16 +22,16 @@ flowchart LR
     A --> R
 ```
 
-| Component | Platform |
-|---|---|
-| Frontend | Render Static Site |
-| Backend | Render Web Service |
-| Voice agent | LiveKit Cloud |
-| Database | MongoDB Atlas |
-| Session and cart store | Upstash Redis |
-| Speech-to-text | Deepgram |
-| Language model | Groq |
-| Text-to-speech | Deepgram |
+| Component              | Platform           |
+| ---------------------- | ------------------ |
+| Frontend               | Render Static Site |
+| Backend                | Render Web Service |
+| Voice agent            | LiveKit Cloud      |
+| Database               | MongoDB Atlas      |
+| Session and cart store | Upstash Redis      |
+| Speech-to-text         | Deepgram           |
+| Language model         | Groq               |
+| Text-to-speech         | Deepgram           |
 
 ---
 
@@ -273,12 +273,16 @@ REDIS_URL=rediss://...
 LIVEKIT_URL=wss://your-project.livekit.cloud
 LIVEKIT_API_KEY=your_livekit_api_key
 LIVEKIT_API_SECRET=your_livekit_api_secret
+
+# Required in production: protects analytics reads, the all-orders list,
+# order status updates and restaurant updates (they answer 503 without it)
+ADMIN_API_KEY=a_long_random_string
 ```
 
 Render normally provides its own runtime port. The backend should read:
 
 ```ts
-process.env.PORT
+process.env.PORT;
 ```
 
 ### 9.3 Deploy the backend
@@ -467,6 +471,7 @@ REDIS_URL=...
 LIVEKIT_URL=wss://voice-agent-poc-vx5xjz20.livekit.cloud
 LIVEKIT_API_KEY=...
 LIVEKIT_API_SECRET=...
+ADMIN_API_KEY=...
 ```
 
 ### Frontend
@@ -666,7 +671,7 @@ Frontend active session ID
 Redux session ID
 LiveKit room name
 Agent session ID
-Cart polling session ID
+Cart refresh session ID
 Redis session ID
 ```
 

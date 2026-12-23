@@ -1,14 +1,13 @@
 import express from "express";
 import cors from "cors";
 import { errorMiddleware } from "./middleware/error.middleware.js";
-import healthRoutes from "./routes/health.route.js";
+import healthRoutes from "./routes/health.routes.js";
 import routes from "./routes/index.js";
-
 
 const app = express();
 
 // Middlewares
-const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+const clientUrl = process.env.CLIENT_URL || "http://localhost:8080";
 
 app.use(
   cors({

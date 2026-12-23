@@ -1,97 +1,58 @@
 import { randomUUID } from "crypto";
 import { StatusCodes } from "http-status-codes";
 
+import { ORDER_STATUSES, type OrderStatus } from "../models/order.model.js";
 import { orderRepository } from "../repositories/index.js";
 
-import {
-  analyticsService,
-  restaurantService,
-  sessionService,
-} from "./index.js";
+import { analyticsService, restaurantService, sessionService } from "./index.js";
 
-import { ApiError } from "../utils/ApiError.js";
+import { ApiError } from "../utils/api-error.js";
+import { createEmptyCart } from "../utils/cart.js";
+import { isObjectIdString } from "../utils/object-id.js";
 
 export class OrderService {
   /**
    * Place Order
+   *
+   * The cart is checked, turned into an order and cleared under the session
+   * lock, so a double click (or the UI and the voice agent ordering at the
+   * same time) can only ever create one order for one cart.
    */
   async placeOrder(sessionId: string) {
-    // Get session
-    const session = await sessionService.getSession(sessionId);
-
     // Restaurant should be open
     await restaurantService.checkRestaurantOpen();
 
-    // Validate cart
-    if (!session.cart.items.length) {
-      throw new ApiError(
-        StatusCodes.BAD_REQUEST,
-        "Cart is empty",
-      );
-    }
+    const order = await sessionService.mutate(sessionId, async (session) => {
+      const { cart, customer } = session;
 
-    // Validate customer
-    const { name, phone, email } = {
-      name: "Mohit",
-      phone: "1234567890",
-      email: "mohit@example.com",
-    };
+      if (!cart.items.length) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, "Cart is empty");
+      }
 
-    if (!name || !phone || !email) {
-      throw new ApiError(
-        StatusCodes.BAD_REQUEST,
-        "Customer details are incomplete",
-      );
-    }
+      if (!customer?.name || !customer.phone || !customer.email) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, "Customer details are incomplete");
+      }
 
-    // Generate order number
-    const orderNumber = this.generateOrderNumber();
+      const created = await orderRepository.createOrder({
+        sessionId,
+        orderNumber: this.generateOrderNumber(),
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        customerEmail: customer.email,
+        items: cart.items,
+        subtotal: cart.subtotal,
+        tax: cart.tax,
+        total: cart.total,
+        orderStatus: "confirmed",
+      });
 
-    // Save order
-    const order = await orderRepository.createOrder({
-      sessionId,
+      session.cart = createEmptyCart();
+      session.currentState = "order_placed";
 
-      orderNumber,
-
-      customerName: name,
-
-      customerPhone: phone,
-
-      customerEmail: email,
-
-      items: session.cart.items,
-
-      subtotal: session.cart.subtotal,
-
-      tax: session.cart.tax,
-
-      total: session.cart.total,
-
-      orderStatus: "confirmed",
+      return created;
     });
 
-    await this.recordOrderPlacedAnalytics(
-      sessionId,
-      order._id.toString(),
-    );
-
-    // TODO
-    // await emailService.sendOrderConfirmation(order);
-    // await smsService.sendConfirmation(order);
-    // await callLogService.completeCall(...)
-
-    // Clear cart
-    const emptyCart = {
-      items: [],
-      subtotal: 0,
-      tax: 0,
-      total: 0,
-    };
-
-    await sessionService.updateSession(sessionId, {
-      cart: emptyCart,
-      currentState: "order_placed",
-    });
+    void analyticsService.recordOrderPlaced(sessionId, order._id.toString());
 
     console.log("[ORDER PLACED]", {
       sessionId,
@@ -100,14 +61,7 @@ export class OrderService {
       total: order.total,
     });
 
-    console.log("[ORDER CART CLEARED]", {
-      sessionId,
-      cart: emptyCart,
-    });
-
-    // Socket disabled because frontend uses polling
-    // emitCartUpdated(sessionId, emptyCart);
-    // emitOrderPlaced(sessionId, order);
+    // TODO: send the confirmation email / SMS once those services exist.
 
     return order;
   }
@@ -116,20 +70,26 @@ export class OrderService {
    * Get order
    */
   async getOrder(orderId: string) {
+    this.assertOrderId(orderId);
+
     const order = await orderRepository.getOrderById(orderId);
 
     if (!order) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Order not found",
-      );
+      throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
     }
 
     return order;
   }
 
   /**
-   * Get all orders
+   * Orders placed from one session
+   */
+  async getOrdersBySession(sessionId: string) {
+    return orderRepository.getOrdersBySession(sessionId);
+  }
+
+  /**
+   * All recent orders (admin)
    */
   async getOrders() {
     return orderRepository.getOrders();
@@ -138,53 +98,28 @@ export class OrderService {
   /**
    * Update order status
    */
-  async updateOrderStatus(
-    orderId: string,
-    status:
-      | "pending"
-      | "confirmed"
-      | "preparing"
-      | "completed"
-      | "cancelled",
-  ) {
-    const order = await orderRepository.updateOrderStatus(
-      orderId,
-      status,
-    );
+  async updateOrderStatus(orderId: string, status: OrderStatus) {
+    this.assertOrderId(orderId);
+
+    if (!ORDER_STATUSES.includes(status)) {
+      throw new ApiError(
+        StatusCodes.BAD_REQUEST,
+        `orderStatus must be one of: ${ORDER_STATUSES.join(", ")}`,
+      );
+    }
+
+    const order = await orderRepository.updateOrderStatus(orderId, status);
 
     if (!order) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Order not found",
-      );
+      throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
     }
 
     return order;
   }
 
-  /**
-   * Record order analytics without breaking order flow
-   */
-  private async recordOrderPlacedAnalytics(
-    sessionId: string,
-    orderId: string,
-  ) {
-    try {
-      await analyticsService.recordOrderPlaced(
-        sessionId,
-        orderId,
-      );
-
-      console.log("[ANALYTICS ORDER PLACED]", {
-        sessionId,
-        orderId,
-      });
-    } catch (error) {
-      console.warn("[ANALYTICS ORDER ERROR]", {
-        sessionId,
-        orderId,
-        error,
-      });
+  private assertOrderId(orderId: string) {
+    if (!isObjectIdString(orderId)) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Invalid order id");
     }
   }
 
@@ -192,8 +127,6 @@ export class OrderService {
    * Generate order number
    */
   private generateOrderNumber() {
-    return `ORD-${Date.now()}-${randomUUID()
-      .slice(0, 6)
-      .toUpperCase()}`;
+    return `ORD-${Date.now()}-${randomUUID().slice(0, 6).toUpperCase()}`;
   }
 }

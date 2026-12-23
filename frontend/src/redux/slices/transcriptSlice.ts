@@ -3,11 +3,11 @@ import type { TranscriptEntry } from "@/types";
 
 interface TranscriptState {
   entries: TranscriptEntry[];
-  partial: string;
-  status: "idle" | "listening" | "processing" | "speaking";
+  // Voice call state: the single source of truth for the mic button, transcript badge and status bar.
+  status: "idle" | "connecting" | "listening" | "reconnecting";
 }
 
-const initialState: TranscriptState = { entries: [], partial: "", status: "idle" };
+const initialState: TranscriptState = { entries: [], status: "idle" };
 
 const slice = createSlice({
   name: "transcript",
@@ -15,23 +15,15 @@ const slice = createSlice({
   reducers: {
     appendEntry(state, action: PayloadAction<TranscriptEntry>) {
       state.entries.push(action.payload);
-      state.partial = "";
-    },
-    setEntries(state, action: PayloadAction<TranscriptEntry[]>) {
-      state.entries = action.payload;
-    },
-    setPartial(state, action: PayloadAction<string>) {
-      state.partial = action.payload;
     },
     setStatus(state, action: PayloadAction<TranscriptState["status"]>) {
       state.status = action.payload;
     },
     clearTranscript(state) {
       state.entries = [];
-      state.partial = "";
     },
   },
 });
 
-export const { appendEntry, setEntries, setPartial, setStatus, clearTranscript } = slice.actions;
+export const { appendEntry, setStatus, clearTranscript } = slice.actions;
 export default slice.reducer;

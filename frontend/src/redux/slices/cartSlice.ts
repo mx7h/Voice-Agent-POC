@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import { cartApi } from "@/api/cart.api";
-import type { Cart, SelectedModifier } from "@/types";
+import { clearSession, isSessionExpired } from "./sessionSlice";
+import type { Cart, ModifierSelection } from "@/types";
 
 interface CartState {
   cart: Cart | null;
@@ -16,12 +17,15 @@ export const fetchCart = createAsyncThunk("cart/get", async (sessionId: string) 
 
 export const addToCart = createAsyncThunk(
   "cart/add",
-  async (p: {
+  async ({
+    sessionId,
+    ...payload
+  }: {
     sessionId: string;
     menuId: string;
     quantity: number;
-    selectedModifiers?: SelectedModifier[];
-  }) => cartApi.addItem(p.sessionId, p),
+    selectedModifiers?: ModifierSelection[];
+  }) => cartApi.addItem(sessionId, payload),
 );
 
 export const removeFromCart = createAsyncThunk(
@@ -57,6 +61,13 @@ const slice = createSlice({
         s.loading = false;
         s.error = a.error.message ?? "Cart error";
       });
+    });
+    // A cart belongs to its session: when the session goes away, so does the cart.
+    b.addCase(clearSession, (s) => {
+      s.cart = null;
+    });
+    b.addMatcher(isSessionExpired, (s) => {
+      s.cart = null;
     });
   },
 });

@@ -1,20 +1,21 @@
 import { X } from "lucide-react";
 import toast from "react-hot-toast";
 import type { CartItem } from "@/types";
-import { formatCurrency } from "@/utils/format";
+import { formatCurrency } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { removeFromCart } from "@/redux/slices/cartSlice";
+import { getErrorMessage } from "@/lib/errors";
 
 export default function CartItemRow({ item }: { item: CartItem }) {
   const dispatch = useAppDispatch();
   const sessionId = useAppSelector((s) => s.session.sessionId);
 
   const onRemove = async () => {
-    if (!sessionId || !item._id) return;
+    if (!sessionId) return;
     try {
-      await dispatch(removeFromCart({ sessionId, cartItemId: item._id })).unwrap();
+      await dispatch(removeFromCart({ sessionId, cartItemId: item.cartItemId })).unwrap();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Remove failed");
+      toast.error(getErrorMessage(e, "Remove failed"));
     }
   };
 
@@ -31,7 +32,9 @@ export default function CartItemRow({ item }: { item: CartItem }) {
         )}
       </div>
       <div className="flex items-center gap-2">
-        <span className="text-sm">{formatCurrency(item.totalPrice ?? item.basePrice * item.quantity)}</span>
+        <span className="text-sm">
+          {formatCurrency(item.totalPrice ?? item.basePrice * item.quantity)}
+        </span>
         <button
           onClick={onRemove}
           className="rounded-md p-1 text-muted-foreground hover:bg-accent"

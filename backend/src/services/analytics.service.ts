@@ -1,383 +1,250 @@
 import { StatusCodes } from "http-status-codes";
-import { Types } from "mongoose";
+import { Types, type UpdateQuery } from "mongoose";
 
-import { Analytics } from "../models/analytic.model.js";
-import { ApiError } from "../utils/ApiError.js";
+import { Analytics } from "../models/analytics.model.js";
+import { ApiError } from "../utils/api-error.js";
 
-type TurnRole = "user" | "assistant";
-type AnalyticsStatus = "active" | "completed" | "failed";
+export type TurnRole = "user" | "assistant";
+export type AnalyticsStatus = "active" | "completed" | "failed";
 
+const MAX_TRANSCRIPT_CHARS = 2000;
+const SESSION_LIST_LIMIT = 100;
+
+/**
+ * Order fields shown next to a call in the dashboard.
+ */
+const ORDER_FIELDS = "total orderStatus orderNumber";
+
+/**
+ * `toolEvents` is a legacy field that old documents may still carry.
+ */
+const HIDDEN_FIELDS = "-toolEvents -__v";
+
+/**
+ * Average backend tool latency is derived from two counters instead of being
+ * recomputed (and stored) after every tool call. Documents written before the
+ * counters existed keep their stored value.
+ */
+const withAverageLatency = <
+  T extends {
+    totalLatency?: number;
+    latencySamples?: number;
+    averageLatency?: number;
+  },
+>(
+  doc: T,
+) => ({
+  ...doc,
+  averageLatency:
+    Number(doc.latencySamples) > 0
+      ? Math.round(Number(doc.totalLatency) / Number(doc.latencySamples))
+      : Number(doc.averageLatency ?? 0),
+});
+
+/**
+ * Analytics must never break an order or a voice call, so every `record*`
+ * method resolves even when the database write fails (the failure is logged).
+ * Callers on the hot path can therefore fire and forget: `void service.recordX()`.
+ */
 export class AnalyticsService {
-  async startSession(sessionId: string) {
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $setOnInsert: {
-          sessionId,
-          callStartedAt: new Date(),
-          status: "active",
-        },
-        $set: {
-          lastEventAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
-  }
-
-  async recordTurn(sessionId: string, role: TurnRole) {
-    const inc: Record<string, number> = {
-      totalTurns: 1,
+  /**
+   * One upsert path for every analytics write.
+   */
+  private async write(
+    label: string,
+    sessionId: string,
+    update: UpdateQuery<Record<string, unknown>>,
+  ) {
+    const document = {
+      ...update,
+      $set: { ...update.$set, lastEventAt: new Date() },
     };
 
-    if (role === "user") {
-      inc.userTurns = 1;
-    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await Analytics.updateOne({ sessionId }, document, { upsert: true });
+        return;
+      } catch (error) {
+        // Two writers (browser + agent) can race to create the same session;
+        // the loser just retries as a plain update.
+        const duplicateKey = (error as { code?: number })?.code === 11000;
 
-    if (role === "assistant") {
-      inc.assistantTurns = 1;
-    }
+        if (duplicateKey && attempt === 0) continue;
 
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $inc: inc,
-        $set: {
-          lastEventAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+        console.warn(`[ANALYTICS ${label} ERROR]`, { sessionId, error });
+        return;
+      }
+    }
   }
-  async recordTranscript(
-    sessionId: string,
-    role: TurnRole,
-    text: string,
-  ) {
-    const cleanText = String(text ?? "").trim();
 
-    if (!cleanText) {
-      return Analytics.findOneAndUpdate(
-        { sessionId },
-        {
-          $set: {
-            lastEventAt: new Date(),
-          },
-        },
-        {
-          upsert: true,
-          returnDocument: "after",
-        },
-      );
-    }
+  async startSession(sessionId: string) {
+    await this.write("START", sessionId, {
+      $setOnInsert: {
+        callStartedAt: new Date(),
+        status: "active",
+      },
+    });
+  }
 
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $push: {
-          timelineEvents: {
-            type: "transcript",
-            role,
-            text: cleanText,
-            createdAt: new Date(),
-          },
-        },
-        $inc: {
-          totalTurns: 1,
-          ...(role === "user" ? { userTurns: 1 } : {}),
-          ...(role === "assistant" ? { assistantTurns: 1 } : {}),
-        },
-        $set: {
-          lastEventAt: new Date(),
-        },
+  /**
+   * A conversation turn. When `text` is given it is also added to the
+   * timeline as a transcript entry.
+   */
+  async recordTurn(sessionId: string, role: TurnRole, text?: string) {
+    const cleanText = String(text ?? "")
+      .trim()
+      .slice(0, MAX_TRANSCRIPT_CHARS);
+
+    await this.write("TURN", sessionId, {
+      $inc: {
+        totalTurns: 1,
+        [role === "user" ? "userTurns" : "assistantTurns"]: 1,
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+      ...(cleanText
+        ? {
+            $push: {
+              timelineEvents: {
+                type: "transcript",
+                role,
+                text: cleanText,
+                createdAt: new Date(),
+              },
+            },
+          }
+        : {}),
+    });
   }
 
   /**
    * Backend tool latency analytics.
    */
-  async recordToolCall(
-    sessionId: string,
-    toolName: string,
-    latencyMs = 0,
-    success = true,
-  ) {
-    const analytics = await Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $inc: {
-          toolCalls: 1,
-          totalLatency: latencyMs,
-        },
-        $push: {
-          toolEvents: {
-            toolName,
-            latencyMs,
-            success,
-            createdAt: new Date(),
-          },
-
-          timelineEvents: {
-            type: "tool",
-            toolName,
-            latencyMs,
-            success,
-            createdAt: new Date(),
-          },
-        },
-        $set: {
-          lastEventAt: new Date(),
+  async recordToolCall(sessionId: string, toolName: string, latencyMs = 0, success = true) {
+    await this.write("TOOL", sessionId, {
+      $inc: {
+        toolCalls: 1,
+        totalLatency: latencyMs,
+        latencySamples: latencyMs > 0 ? 1 : 0,
+      },
+      $push: {
+        timelineEvents: {
+          type: "tool",
+          toolName,
+          latencyMs,
+          success,
+          createdAt: new Date(),
         },
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
-
-    await this.recalculateAverageLatency(sessionId);
-
-    return analytics;
+    });
   }
 
   async recordCartUpdate(sessionId: string) {
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $inc: {
-          cartUpdates: 1,
-        },
-        $set: {
-          lastEventAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+    await this.write("CART", sessionId, {
+      $inc: { cartUpdates: 1 },
+    });
   }
 
   async recordOrderPlaced(sessionId: string, orderId: string) {
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $set: {
-          orderPlaced: true,
-          orderId: new Types.ObjectId(orderId),
-          status: "completed",
-          lastEventAt: new Date(),
-        },
-        $push: {
-          timelineEvents: {
-            type: "order",
-            text: "Order placed successfully.",
-            toolName: "placeOrder",
-            toolOutput: {
-              orderId,
-            },
-            success: true,
-            createdAt: new Date(),
-          },
+    await this.write("ORDER", sessionId, {
+      $set: {
+        orderPlaced: true,
+        orderId: new Types.ObjectId(orderId),
+        status: "completed",
+      },
+      $push: {
+        timelineEvents: {
+          type: "order",
+          text: "Order placed successfully.",
+          toolName: "placeOrder",
+          toolOutput: { orderId },
+          success: true,
+          createdAt: new Date(),
         },
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+    });
   }
 
   /**
-   * Real LiveKit/Groq token analytics.
-   *
-   * LiveKit usage is cumulative, so we use $set instead of $inc.
-   * We removed llmUsageEvents array and keep only latest totals.
+   * LiveKit reports cumulative LLM usage, so the totals are set, not added.
    */
   async recordTokenUsage(
     sessionId: string,
-    data: {
-      totalTokens?: number;
-      promptTokens?: number;
-      completionTokens?: number;
-      cachedPromptTokens?: number;
-      durationMs?: number;
-      ttftMs?: number;
-      provider?: string;
-      model?: string;
-    },
+    usage: { promptTokens: number; completionTokens: number },
   ) {
-    const promptTokens = Number(data.promptTokens ?? 0);
-    const completionTokens = Number(data.completionTokens ?? 0);
+    const promptTokens = Number(usage.promptTokens ?? 0);
+    const completionTokens = Number(usage.completionTokens ?? 0);
 
-    const totalTokens = Number(
-      data.totalTokens ?? promptTokens + completionTokens,
-    );
-
-    const cachedPromptTokens = Number(data.cachedPromptTokens ?? 0);
-    const durationMs = Number(data.durationMs ?? 0);
-    const ttftMs = Number(data.ttftMs ?? 0);
-
-    if (totalTokens <= 0) {
-      return Analytics.findOneAndUpdate(
-        { sessionId },
-        {
-          $set: {
-            lastEventAt: new Date(),
-          },
-        },
-        {
-          upsert: true,
-          returnDocument: "after",
-        },
-      );
-    }
-
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $set: {
-          promptTokens,
-          completionTokens,
-          totalTokens,
-          cachedPromptTokens,
-
-          llmDurationMs: durationMs,
-          llmTtftMs: ttftMs,
-
-          ...(ttftMs > 0
-            ? {
-              firstResponseLatency: ttftMs,
-            }
-            : {}),
-
-          lastEventAt: new Date(),
-        },
+    await this.write("TOKENS", sessionId, {
+      $set: {
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
-  }
-
-  async recordFirstResponseLatency(
-    sessionId: string,
-    latencyMs: number,
-  ) {
-    const analytics = await Analytics.findOne({ sessionId });
-
-    if (analytics?.firstResponseLatency) {
-      return analytics;
-    }
-
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $set: {
-          firstResponseLatency: latencyMs,
-          lastEventAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+    });
   }
 
   async recordError(sessionId: string, message: string) {
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $push: {
-          errors: {
-            message,
-            createdAt: new Date(),
-          },
-
-          timelineEvents: {
-            type: "error",
-            text: message,
-            success: false,
-            createdAt: new Date(),
-          },
-        },
-        $set: {
-          status: "failed",
-          lastEventAt: new Date(),
+    await this.write("ERROR", sessionId, {
+      $push: {
+        errors: { message, createdAt: new Date() },
+        timelineEvents: {
+          type: "error",
+          text: message,
+          success: false,
+          createdAt: new Date(),
         },
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+      $set: { status: "failed" },
+    });
   }
 
-  async endSession(
-    sessionId: string,
-    status: AnalyticsStatus = "completed",
-  ) {
-    const analytics = await Analytics.findOne({ sessionId });
+  async endSession(sessionId: string, status: AnalyticsStatus = "completed") {
+    const existing = await Analytics.findOne({ sessionId }, { callStartedAt: 1 })
+      .lean()
+      .catch(() => null);
 
     const endedAt = new Date();
 
-    const durationSeconds = analytics?.callStartedAt
-      ? Math.round(
-        (endedAt.getTime() -
-          analytics.callStartedAt.getTime()) /
-        1000,
-      )
+    const durationSeconds = existing?.callStartedAt
+      ? Math.round((endedAt.getTime() - existing.callStartedAt.getTime()) / 1000)
       : 0;
 
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $set: {
-          callEndedAt: endedAt,
-          durationSeconds,
-          status,
-          lastEventAt: endedAt,
-        },
+    await this.write("END", sessionId, {
+      $set: {
+        callEndedAt: endedAt,
+        durationSeconds,
+        status,
       },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
+    });
   }
 
+  /**
+   * One call with its full timeline.
+   */
   async getAnalytics(sessionId: string) {
-    const analytics = await Analytics.findOne({ sessionId }).populate(
-      "orderId",
-    );
+    const analytics = await Analytics.findOne({ sessionId })
+      .select(HIDDEN_FIELDS)
+      .populate("orderId", ORDER_FIELDS)
+      .lean();
 
     if (!analytics) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Analytics not found",
-      );
+      throw new ApiError(StatusCodes.NOT_FOUND, "Analytics not found");
     }
 
-    return analytics;
+    return withAverageLatency(analytics);
   }
 
+  /**
+   * Latest calls without their timelines (fetch a single call for those).
+   */
   async getAllAnalytics() {
-    return Analytics.find()
+    const sessions = await Analytics.find()
+      .select(`-timelineEvents ${HIDDEN_FIELDS}`)
       .sort({ createdAt: -1 })
-      .populate("orderId");
+      .limit(SESSION_LIST_LIMIT)
+      .populate("orderId", ORDER_FIELDS)
+      .lean();
+
+    return sessions.map(withAverageLatency);
   }
 
   async getSummary() {
@@ -386,87 +253,47 @@ export class AnalyticsService {
         $group: {
           _id: null,
 
-          totalCalls: {
-            $sum: 1,
-          },
+          totalCalls: { $sum: 1 },
 
           activeCalls: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "active"] }, 1, 0],
-            },
+            $sum: { $cond: [{ $eq: ["$status", "active"] }, 1, 0] },
           },
 
           completedCalls: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "completed"] }, 1, 0],
-            },
+            $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] },
           },
 
           failedCalls: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "failed"] }, 1, 0],
-            },
+            $sum: { $cond: [{ $eq: ["$status", "failed"] }, 1, 0] },
           },
 
           ordersPlaced: {
-            $sum: {
-              $cond: ["$orderPlaced", 1, 0],
-            },
+            $sum: { $cond: ["$orderPlaced", 1, 0] },
           },
 
-          totalTurns: {
-            $sum: "$totalTurns",
-          },
+          totalTurns: { $sum: "$totalTurns" },
+          totalToolCalls: { $sum: "$toolCalls" },
+          totalCartUpdates: { $sum: "$cartUpdates" },
 
-          totalToolCalls: {
-            $sum: "$toolCalls",
-          },
+          totalPromptTokens: { $sum: "$promptTokens" },
+          totalCompletionTokens: { $sum: "$completionTokens" },
+          totalTokens: { $sum: "$totalTokens" },
 
-          totalCartUpdates: {
-            $sum: "$cartUpdates",
-          },
-
-          totalPromptTokens: {
-            $sum: "$promptTokens",
-          },
-
-          totalCompletionTokens: {
-            $sum: "$completionTokens",
-          },
-
-          totalTokens: {
-            $sum: "$totalTokens",
-          },
-
-          totalCachedPromptTokens: {
-            $sum: "$cachedPromptTokens",
-          },
-
-          averageTurns: {
-            $avg: "$totalTurns",
-          },
-
-          averageDurationSeconds: {
-            $avg: "$durationSeconds",
-          },
+          averageTurns: { $avg: "$totalTurns" },
+          averageDurationSeconds: { $avg: "$durationSeconds" },
 
           averageLatency: {
-            $avg: "$averageLatency",
-          },
-
-          averageFirstResponseLatency: {
-            $avg: "$firstResponseLatency",
-          },
-
-          averageLlmDurationMs: {
-            $avg: "$llmDurationMs",
-          },
-
-          averageLlmTtftMs: {
-            $avg: "$llmTtftMs",
+            $avg: {
+              $cond: [
+                { $gt: ["$latencySamples", 0] },
+                { $divide: ["$totalLatency", "$latencySamples"] },
+                "$averageLatency",
+              ],
+            },
           },
         },
       },
+      { $project: { _id: 0 } },
     ]);
 
     return (
@@ -484,87 +311,11 @@ export class AnalyticsService {
         totalPromptTokens: 0,
         totalCompletionTokens: 0,
         totalTokens: 0,
-        totalCachedPromptTokens: 0,
 
         averageTurns: 0,
         averageDurationSeconds: 0,
-
         averageLatency: 0,
-        averageFirstResponseLatency: 0,
-
-        averageLlmDurationMs: 0,
-        averageLlmTtftMs: 0,
       }
     );
   }
-  async recordTimelineEvent(
-    sessionId: string,
-    event: {
-      type: "transcript" | "tool" | "order" | "error";
-      role?: "user" | "assistant" | null;
-      text?: string;
-      toolName?: string;
-      toolInput?: unknown;
-      toolOutput?: unknown;
-      latencyMs?: number;
-      success?: boolean;
-    },
-  ) {
-    return Analytics.findOneAndUpdate(
-      { sessionId },
-      {
-        $push: {
-          timelineEvents: {
-            ...event,
-            createdAt: new Date(),
-          },
-        },
-        $set: {
-          lastEventAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-      },
-    );
-  }
-  /**
-   * Average backend tool latency.
-   */
-  private async recalculateAverageLatency(sessionId: string) {
-    const analytics = await Analytics.findOne({ sessionId });
-
-    if (!analytics) {
-      return;
-    }
-
-    const toolEvents = analytics.toolEvents ?? [];
-
-    const validLatencies = toolEvents
-      .map((event: any) => Number(event.latencyMs ?? 0))
-      .filter((latency) => latency > 0);
-
-    if (validLatencies.length === 0) {
-      return;
-    }
-
-    const averageLatency = Math.round(
-      validLatencies.reduce(
-        (sum, latency) => sum + latency,
-        0,
-      ) / validLatencies.length,
-    );
-
-    await Analytics.updateOne(
-      { sessionId },
-      {
-        $set: {
-          averageLatency,
-        },
-      },
-    );
-  }
 }
-
-export const analyticsService = new AnalyticsService();

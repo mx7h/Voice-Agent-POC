@@ -4,7 +4,8 @@ import { clearCart } from "@/redux/slices/cartSlice";
 import CartItemRow from "./CartItemRow";
 import PlaceOrderButton from "./PlaceOrderButton";
 import EmptyState from "../common/EmptyState";
-import { formatCurrency } from "@/utils/format";
+import { formatCurrency } from "@/lib/format";
+import { getErrorMessage } from "@/lib/errors";
 
 export default function CartPanel() {
   const dispatch = useAppDispatch();
@@ -17,7 +18,7 @@ export default function CartPanel() {
     try {
       await dispatch(clearCart(sessionId)).unwrap();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Clear failed");
+      toast.error(getErrorMessage(e, "Clear failed"));
     }
   };
 
@@ -38,7 +39,7 @@ export default function CartPanel() {
         <>
           <div className="divide-y divide-border">
             {items.map((i) => (
-              <CartItemRow key={i._id} item={i} />
+              <CartItemRow key={i.cartItemId} item={i} />
             ))}
           </div>
           <div className="mt-3 space-y-1 border-t border-border pt-3 text-sm">

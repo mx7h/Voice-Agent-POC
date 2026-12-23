@@ -4,7 +4,6 @@ import MenuSearch from "@/components/menu/MenuSearch";
 import MenuList from "@/components/menu/MenuList";
 import TranscriptPanel from "@/components/transcript/TranscriptPanel";
 import CartPanel from "@/components/cart/CartPanel";
-import AnalyticsPanel from "@/components/analytics/AnalyticsPanel";
 
 export default function Home() {
   return (
@@ -34,10 +33,6 @@ export default function Home() {
       {/* Right */}
       <section className="space-y-4 lg:col-span-3">
         <CartPanel />
-        {/* <div>
-          <h3 className="mb-2 px-1 text-sm font-semibold text-muted-foreground">Analytics</h3>
-          <AnalyticsPanel />
-        </div> */}
       </section>
     </div>
   );

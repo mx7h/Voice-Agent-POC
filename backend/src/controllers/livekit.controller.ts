@@ -1,19 +1,17 @@
 import type { Request, Response } from "express";
-import asyncHandler from "express-async-handler";
 
 import { liveKitService } from "../services/livekit.service.js";
+import { successResponse } from "../utils/api-response.js";
 
 export class LiveKitController {
-  createToken = asyncHandler(async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
+  /**
+   * GET /api/v1/livekit/token/:sessionId
+   */
+  createToken = async (req: Request, res: Response) => {
+    const data = await liveKitService.createToken(req.params.sessionId as string);
 
-    const data = await liveKitService.createToken(sessionId as string);
-
-    res.status(200).json({
-      success: true,
-      data,
-    });
-  });
+    successResponse(res, data, "Token created successfully");
+  };
 }
 
 export const liveKitController = new LiveKitController();

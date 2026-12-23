@@ -1,38 +1,25 @@
 import { useAppSelector } from "@/redux/hooks";
+import { useOnline } from "@/hooks/useOnline";
 
 export default function StatusBar() {
-  const online = useAppSelector((state) => state.ui.online);
+  const online = useOnline();
 
-  const sessionId = useAppSelector(
-    (state) => state.session.sessionId,
-  );
+  const sessionId = useAppSelector((state) => state.session.sessionId);
 
-  const sessionStatus = useAppSelector(
-    (state) => state.session.status,
-  );
+  const sessionStatus = useAppSelector((state) => state.session.status);
 
-  const transcriptStatus = useAppSelector(
-    (state) => state.transcript.status,
-  );
+  const transcriptStatus = useAppSelector((state) => state.transcript.status);
 
-  const cartLoading = useAppSelector(
-    (state) => state.cart.loading,
-  );
+  const cartLoading = useAppSelector((state) => state.cart.loading);
 
-  const cartError = useAppSelector(
-    (state) => state.cart.error,
-  );
+  const cartError = useAppSelector((state) => state.cart.error);
 
-  const dot = (color: string) => (
-    <span
-      className={`inline-block h-2 w-2 rounded-full ${color}`}
-    />
-  );
+  const dot = (color: string) => <span className={`inline-block h-2 w-2 rounded-full ${color}`} />;
 
   const voiceColor =
     transcriptStatus === "listening"
       ? "bg-green-500"
-      : transcriptStatus === "processing"
+      : transcriptStatus === "connecting" || transcriptStatus === "reconnecting"
         ? "bg-yellow-500"
         : "bg-muted-foreground";
 
@@ -57,16 +44,12 @@ export default function StatusBar() {
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2 text-xs text-muted-foreground">
         <div className="flex items-center gap-2">
           {dot(online ? "bg-green-500" : "bg-red-500")}
-          <span>
-            Network: {online ? "online" : "offline"}
-          </span>
+          <span>Network: {online ? "online" : "offline"}</span>
         </div>
 
         <div className="flex items-center gap-2">
           {dot(voiceColor)}
-          <span className="capitalize">
-            Voice: {transcriptStatus}
-          </span>
+          <span className="capitalize">Voice: {transcriptStatus}</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -84,16 +67,11 @@ export default function StatusBar() {
                   ? "bg-red-500"
                   : "bg-muted-foreground",
           )}
-          <span className="capitalize">
-            Session: {sessionStatus}
-          </span>
+          <span className="capitalize">Session: {sessionStatus}</span>
         </div>
 
         <div className="ml-auto font-mono text-[11px]">
-          ID:{" "}
-          {sessionId
-            ? `${sessionId.slice(0, 12)}…`
-            : "—"}
+          ID: {sessionId ? `${sessionId.slice(0, 12)}…` : "—"}
         </div>
       </div>
     </footer>

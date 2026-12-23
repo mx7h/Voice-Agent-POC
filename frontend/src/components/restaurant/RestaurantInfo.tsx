@@ -5,8 +5,7 @@ import Loading from "../common/Loading";
 export default function RestaurantInfo() {
   const { current, loading } = useAppSelector((s) => s.restaurant);
   if (loading) return <Loading label="Loading restaurant..." />;
-  if (!current)
-    return <p className="text-sm text-muted-foreground">No restaurant data.</p>;
+  if (!current) return <p className="text-sm text-muted-foreground">No restaurant data.</p>;
 
   return (
     <div className="rounded-lg border border-border bg-card p-4">

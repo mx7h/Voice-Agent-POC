@@ -2,103 +2,52 @@ import type { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
 
 import { analyticsService } from "../services/index.js";
+import { ApiError } from "../utils/api-error.js";
+import { successResponse } from "../utils/api-response.js";
 
-export const startAnalyticsController = async (
-  req: Request,
-  res: Response,
-) => {
-  const { sessionId } = req.params;
+export const startAnalyticsController = async (req: Request, res: Response) => {
+  await analyticsService.startSession(req.params.sessionId as string);
 
-  const analytics = await analyticsService.startSession(sessionId as string);
-
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: analytics,
-  });
+  successResponse(res, null, "Analytics session started");
 };
 
-export const recordTurnController = async (
-  req: Request,
-  res: Response,
-) => {
-  const { sessionId } = req.params;
-  const { role, text } = req.body;
+export const recordTurnController = async (req: Request, res: Response) => {
+  const { role, text } = req.body ?? {};
 
   if (role !== "user" && role !== "assistant") {
-    return res.status(StatusCodes.BAD_REQUEST).json({
-      success: false,
-      message: "role must be user or assistant",
-    });
+    throw new ApiError(StatusCodes.BAD_REQUEST, "role must be user or assistant");
   }
 
-  const cleanText = String(text ?? "").trim();
-
-  const analytics = cleanText
-    ? await analyticsService.recordTranscript(
-      sessionId as string,
-      role,
-      cleanText,
-    )
-    : await analyticsService.recordTurn(sessionId as string, role);
-
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: analytics,
-  });
-};
-
-export const endAnalyticsController = async (
-  req: Request,
-  res: Response,
-) => {
-  const { sessionId } = req.params;
-  const { status } = req.body;
-
-  const analytics = await analyticsService.endSession(
-    sessionId as string,
-    status === "failed" ? "failed" : "completed",
+  await analyticsService.recordTurn(
+    req.params.sessionId as string,
+    role,
+    typeof text === "string" ? text : undefined,
   );
 
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: analytics,
-  });
+  successResponse(res, null, "Turn recorded");
 };
 
-export const getAnalyticsSummaryController = async (
-  _req: Request,
-  res: Response,
-) => {
-  const summary = await analyticsService.getSummary();
+export const endAnalyticsController = async (req: Request, res: Response) => {
+  await analyticsService.endSession(
+    req.params.sessionId as string,
+    req.body?.status === "failed" ? "failed" : "completed",
+  );
 
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: summary,
-  });
+  successResponse(res, null, "Analytics session ended");
 };
 
-export const getAllAnalyticsController = async (
-  _req: Request,
-  res: Response,
-) => {
-  const analytics = await analyticsService.getAllAnalytics();
-
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: analytics,
-  });
+export const getAnalyticsSummaryController = async (_req: Request, res: Response) => {
+  successResponse(res, await analyticsService.getSummary(), "Analytics summary");
 };
 
-export const getSessionAnalyticsController = async (
-  req: Request,
-  res: Response,
-) => {
-  const { sessionId } = req.params;
+export const getAllAnalyticsController = async (_req: Request, res: Response) => {
+  successResponse(res, await analyticsService.getAllAnalytics(), "Analytics sessions");
+};
 
-  const analytics = await analyticsService.getAnalytics(sessionId as string);
-
-  res.status(StatusCodes.OK).json({
-    success: true,
-    data: analytics,
-  });
+export const getSessionAnalyticsController = async (req: Request, res: Response) => {
+  successResponse(
+    res,
+    await analyticsService.getAnalytics(req.params.sessionId as string),
+    "Analytics session",
+  );
 };

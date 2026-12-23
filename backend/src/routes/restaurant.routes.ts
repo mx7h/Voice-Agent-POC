@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import { restaurantController } from "../controllers/restaurant.controller.js";
+import { requireAdmin } from "../middleware/admin.middleware.js";
 
 const router = Router();
 
@@ -11,9 +12,9 @@ router.get("/", restaurantController.getRestaurant);
 router.get("/:id", restaurantController.getRestaurantById);
 
 // PATCH /api/v1/restaurant/:id
-router.patch("/:id", restaurantController.updateRestaurant);
+router.patch("/:id", requireAdmin, restaurantController.updateRestaurant);
 
 // PATCH /api/v1/restaurant/:id/status
-router.patch("/:id/status", restaurantController.updateRestaurantStatus);
+router.patch("/:id/status", requireAdmin, restaurantController.updateRestaurantStatus);
 
 export default router;

@@ -11,10 +11,7 @@ router.get("/:sessionId", cartController.getCart);
 router.post("/:sessionId/items", cartController.addToCart);
 
 // DELETE /api/v1/cart/:sessionId/items/:cartItemId
-router.delete(
-  "/:sessionId/items/:cartItemId",
-  cartController.removeFromCart
-);
+router.delete("/:sessionId/items/:cartItemId", cartController.removeFromCart);
 
 // DELETE /api/v1/cart/:sessionId
 router.delete("/:sessionId", cartController.clearCart);

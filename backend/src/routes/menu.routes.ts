@@ -7,9 +7,6 @@ const router = Router();
 // GET /api/v1/menu
 router.get("/", menuController.getAllMenu);
 
-// GET /api/v1/menu/available
-router.get("/available", menuController.getAvailableItems);
-
 // GET /api/v1/menu/search?q=pizza
 router.get("/search", menuController.searchMenu);
 

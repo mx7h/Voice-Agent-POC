@@ -1,68 +1,60 @@
 import type { Request, Response } from "express";
-import asyncHandler from "express-async-handler";
 import { StatusCodes } from "http-status-codes";
 
 import { orderService } from "../services/index.js";
+import { successResponse } from "../utils/api-response.js";
+
+/**
+ * The session an orders request is scoped to, if it names exactly one.
+ * (A repeated query parameter arrives as an array and is NOT a scope.)
+ */
+export const getSessionScope = (req: Request) =>
+  typeof req.query.sessionId === "string" && req.query.sessionId ? req.query.sessionId : undefined;
 
 export class OrderController {
   /**
    * POST /api/v1/orders/:sessionId
    */
-  placeOrder = asyncHandler(async (req: Request, res: Response) => {
+  placeOrder = async (req: Request, res: Response) => {
     const order = await orderService.placeOrder(req.params.sessionId as string);
 
-    res.status(StatusCodes.CREATED).json({
-      success: true,
-      message: "Order placed successfully",
-      data: order,
-    });
-  });
+    successResponse(res, order, "Order placed successfully", StatusCodes.CREATED);
+  };
 
   /**
-   * GET /api/v1/orders
+   * GET /api/v1/orders?sessionId=...  (orders of one session)
+   * GET /api/v1/orders                (all recent orders, admin only)
    */
-  getOrders = asyncHandler(async (_req: Request, res: Response) => {
-    const orders = await orderService.getOrders();
+  getOrders = async (req: Request, res: Response) => {
+    const sessionId = getSessionScope(req);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Orders fetched successfully",
-      data: orders,
-    });
-  });
+    const orders = sessionId
+      ? await orderService.getOrdersBySession(sessionId)
+      : await orderService.getOrders();
+
+    successResponse(res, orders, "Orders fetched successfully");
+  };
 
   /**
    * GET /api/v1/orders/:id
    */
-  getOrder = asyncHandler(async (req: Request, res: Response) => {
+  getOrder = async (req: Request, res: Response) => {
     const order = await orderService.getOrder(req.params.id as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Order fetched successfully",
-      data: order,
-    });
-  });
+    successResponse(res, order, "Order fetched successfully");
+  };
 
   /**
    * PATCH /api/v1/orders/:id/status
    */
-  updateOrderStatus = asyncHandler(
-    async (req: Request, res: Response) => {
-      const { orderStatus } = req.body;
+  updateOrderStatus = async (req: Request, res: Response) => {
+    const order = await orderService.updateOrderStatus(
+      req.params.id as string,
+      req.body?.orderStatus,
+    );
 
-      const order = await orderService.updateOrderStatus(
-        req.params.id as string,
-        orderStatus
-      );
-
-      res.status(StatusCodes.OK).json({
-        success: true,
-        message: "Order status updated successfully",
-        data: order,
-      });
-    }
-  );
+    successResponse(res, order, "Order status updated successfully");
+  };
 }
 
 export const orderController = new OrderController();

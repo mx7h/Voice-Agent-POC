@@ -23,55 +23,35 @@ flowchart LR
 
 The current ordering tools are:
 
-| Tool          | Purpose                                      |
-| ------------- | -------------------------------------------- |
-| `listMenu`    | Return available menu names, IDs, and prices |
-| `searchMenu`  | Search menu items using customer wording     |
-| `getMenuItem` | Return one item's modifier tree              |
-| `getCart`     | Return current cart items and totals         |
-| `addToCart`   | Validate and add an item                     |
-| `placeOrder`  | Place the order after explicit confirmation  |
+| Tool             | Purpose                                      |
+| ---------------- | -------------------------------------------- |
+| `listMenu`       | Return available menu names, IDs, and prices |
+| `searchMenu`     | Search menu items using customer wording     |
+| `getMenuItem`    | Return one item's modifier tree              |
+| `getCart`        | Return current cart items and totals         |
+| `addToCart`      | Validate and add an item                     |
+| `removeFromCart` | Remove one item line from the cart           |
+| `placeOrder`     | Place the order after explicit confirmation  |
 
-`getRestaurant` is used internally during startup and analytics. Cart-removal, cart-clearing, and session-closing functions exist in `AgentFunctions`, but they are not required as public LLM tools in the current ordering flow.
+`getRestaurant` is used internally during startup and analytics. Clearing the whole cart is available in `CartService` and the REST API, but it is not a voice tool.
 
 ---
 
-## 2. Internal Results vs. LLM-Facing Results
+## 2. Tool Results
 
-`AgentFunctions` returns this internal shape:
+`AgentFunctions` returns the final LLM-facing payload directly, so the LiveKit tool wrapper in `tools.ts` only forwards the call:
 
 ```ts
-interface AgentFunctionResult<T = unknown> {
+type AgentToolResult = {
   success: boolean;
-  message: string;
-  data?: T;
-}
+  message?: string;
+  [key: string]: unknown;
+};
 ```
 
-The LiveKit tool wrapper projects successful results into smaller LLM-facing payloads. This keeps business logic unchanged while reducing prompt tokens.
+Successful results are compact (see each tool below). Failures always carry a `message` and may carry extra data such as `missingModifierGroups`.
 
-Example internal result:
-
-```json
-{
-  "success": true,
-  "message": "2 menu items are available.",
-  "data": {
-    "items": []
-  }
-}
-```
-
-Example LLM-facing result:
-
-```json
-{
-  "success": true,
-  "items": []
-}
-```
-
-Failure results are preserved because they may contain validation details such as `missingModifierGroups`.
+Expected business errors (`ApiError`: empty cart, closed restaurant, invalid option, ...) become `success: false` with their customer-safe message. Unexpected errors are logged and recorded in analytics, and the model only sees "Something went wrong. Please try again."
 
 ---
 
@@ -79,19 +59,20 @@ Failure results are preserved because they may contain validation details such a
 
 Successful tool outputs use compact keys:
 
-| Key     | Meaning                     |
-| ------- | --------------------------- |
-| `n`     | Name                        |
-| `g`     | Modifier group name         |
-| `opts`  | Available options           |
-| `req`   | Required                    |
-| `min`   | Minimum selections          |
-| `max`   | Maximum selections          |
-| `multi` | Multiple selections allowed |
-| `p`     | Additional price            |
-| `mods`  | Nested modifier groups      |
-| `qty`   | Quantity                    |
-| `cat`   | Category when included      |
+| Key     | Meaning                             |
+| ------- | ----------------------------------- |
+| `id`    | Cart line id (for `removeFromCart`) |
+| `n`     | Name                                |
+| `g`     | Modifier group name                 |
+| `opts`  | Available options                   |
+| `req`   | Required                            |
+| `min`   | Minimum selections                  |
+| `max`   | Maximum selections                  |
+| `multi` | Multiple selections allowed         |
+| `p`     | Additional price                    |
+| `mods`  | Nested modifier groups              |
+| `qty`   | Quantity                            |
+| `cat`   | Category when included              |
 
 Nested `mods` belong only to the exact parent option containing them.
 
@@ -190,7 +171,11 @@ Return authoritative details and the complete recursive modifier structure for o
 }
 ```
 
-`AgentFunctions.getMenuItem` can resolve either a MongoDB ID or an item name. The tool should normally use a returned menu ID.
+`getMenuItem` accepts either an item **name** or a MongoDB ID, so a customer who names an item needs no `searchMenu` call first.
+
+- An exact name (case-insensitive) wins.
+- A partial name must match exactly one available item. When several match, the tool returns `success: false` with their names and the model asks the customer which one they want.
+- Unavailable items are reported as unavailable.
 
 ### LLM-facing success output
 
@@ -323,8 +308,8 @@ Validate the item, resolve official modifier data, calculate authoritative price
 
 - `quantity` should be a positive JSON number
 - `selectedModifiers` should be an array
-- Group and option names must exactly match `getMenuItem`
-- The wrapper accepts numeric strings and stringified modifier arrays as a resilience fallback, but the model should send correct JSON types
+- Group and option names should match `getMenuItem` (matching is case-insensitive)
+- The wrapper accepts numeric strings and stringified modifier arrays as a resilience fallback. A modifier string that cannot be parsed into an array of `{ groupName, name }` is **rejected with an error message** so the model resends it; it is never silently treated as "no modifiers"
 
 ### Validation
 
@@ -340,7 +325,7 @@ The function recursively validates:
 - Option availability
 - Maximum selection limits
 
-The model cannot supply trusted prices or modifier IDs. `AgentFunctions` resolves them from the menu document.
+The model cannot supply trusted prices or modifier IDs. The rules above live in `MenuService.resolveSelection` and are shared with the REST cart API; prices come from the menu document. The `min` / `max` values shown to the model are the limits that are enforced (a required group is always at least 1).
 
 ### LLM-facing success output
 
@@ -354,36 +339,34 @@ The model cannot supply trusted prices or modifier IDs. `AgentFunctions` resolve
 
 ### Missing-modifier failure
 
-Failure payloads retain the internal validation data:
+Failure payloads keep the validation data so the model can ask the exact missing question:
 
 ```json
 {
   "success": false,
   "message": "Ask the customer to select the required options before adding this item.",
-  "data": {
-    "requiresCustomerInput": true,
-    "missingModifierGroups": [
-      {
-        "g": "Patty",
-        "req": true,
-        "multi": false,
-        "min": 1,
-        "max": 1,
-        "opts": [
-          {
-            "n": "Grilled Chicken",
-            "p": 0,
-            "mods": []
-          },
-          {
-            "n": "Crispy Chicken",
-            "p": 30,
-            "mods": []
-          }
-        ]
-      }
-    ]
-  }
+  "requiresCustomerInput": true,
+  "missingModifierGroups": [
+    {
+      "g": "Patty",
+      "req": true,
+      "multi": false,
+      "min": 1,
+      "max": 1,
+      "opts": [
+        {
+          "n": "Grilled Chicken",
+          "p": 0,
+          "mods": []
+        },
+        {
+          "n": "Crispy Chicken",
+          "p": 30,
+          "mods": []
+        }
+      ]
+    }
+  ]
 }
 ```
 
@@ -459,7 +442,52 @@ Return the latest Redis cart without allowing the LLM to calculate totals.
 
 ---
 
-## 9. `placeOrder`
+## 9. `removeFromCart`
+
+### Purpose
+
+Remove one whole line from the cart when the customer changes their mind ("take the pizza off").
+
+### Input
+
+```json
+{
+  "cartItemId": "cart-item-uuid"
+}
+```
+
+`cartItemId` is the `id` of a line returned by `getCart`. The agent must call `getCart` first and never guess an id.
+
+### Success output
+
+```json
+{
+  "success": true,
+  "message": "Removed 1 Chicken Combo from the cart.",
+  "itemsLeft": 0,
+  "total": 0
+}
+```
+
+### Failure outputs
+
+| Situation                        | `message`                                                              |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| Id is not in the cart (or stale) | `That item is not in the cart. Call getCart to see the current items.` |
+| Blank id                         | `A cart item id is required. Call getCart to find it.`                 |
+| Unknown or expired session       | `Session not found`                                                    |
+
+### Behavior
+
+- Removes the whole line, every unit of it. To change a quantity or options, the agent removes the line and adds the item again
+- Runs under the session lock, so when the same line is removed twice at once only one call succeeds
+- Totals are recalculated by the backend; the reply carries the new total and how many lines are left
+- Publishes `cart_updated` on the LiveKit data channel so the cart UI refreshes immediately
+- Uses the same `CartService.removeFromCart` as `DELETE /api/v1/cart/:sessionId/items/:cartItemId`
+
+---
+
+## 10. `placeOrder`
 
 ### Purpose
 
@@ -480,8 +508,10 @@ The function checks:
 - `confirmed` is exactly `true`
 - The cart is not empty
 - The restaurant is open
-- Customer details are present in the POC session
+- Customer details are present in `session.customer` (the POC fills them with a configured default, `DEFAULT_CUSTOMER_NAME` / `_PHONE` / `_EMAIL`)
 - Order creation succeeds
+
+The empty-cart check, the order creation and the cart clearing happen under one session lock, so a repeated or concurrent `placeOrder` can create only one order.
 
 ### LLM-facing success output
 
@@ -499,7 +529,7 @@ The function checks:
 ```json
 {
   "success": false,
-  "message": "The cart is empty. Add an item before placing the order."
+  "message": "Cart is empty"
 }
 ```
 
@@ -511,53 +541,32 @@ After success:
 - Order analytics are updated
 - Redis cart is cleared
 - Session state becomes `order_placed`
+- The browser is told over the LiveKit data channel (`{"type":"order_placed","orderId":"..."}`, topic `app`) so it can open the order page
 
 The agent may say the order is confirmed only after `placeOrder` returns `success: true`.
 
 ---
 
-## 10. Internal `AgentFunctions`
+## 11. Internal `AgentFunctions`
 
-The service-facing class contains these functions:
+The class contains exactly the seven tools above (`listMenu`, `getMenuItem`, `searchMenu`, `getCart`, `addToCart`, `removeFromCart`, `placeOrder`). Clearing the whole cart exists in `CartService` and the REST API but is not exposed as a voice tool.
 
-| Function         | Role                                                         |
-| ---------------- | ------------------------------------------------------------ |
-| `getRestaurant`  | Load restaurant name, contact details, hours, and open state |
-| `listMenu`       | Read available menu summaries                                |
-| `getMenuItem`    | Resolve item by ID or name                                   |
-| `searchMenu`     | Search menu documents                                        |
-| `getCart`        | Read the current Redis cart                                  |
-| `addToCart`      | Recursively validate and add an item                         |
-| `removeFromCart` | Remove a cart item by `cartItemId`                           |
-| `clearCart`      | Clear the active cart                                        |
-| `placeOrder`     | Validate confirmation and create the order                   |
-| `endSession`     | Close the Redis session                                      |
-
-Not every internal function is exposed to the LLM.
+After a successful `addToCart` or `removeFromCart` the agent publishes `{"type":"cart_updated"}` on the room's data channel (topic `app`); after `placeOrder` it publishes `order_placed`. The frontend refetches the cart on `cart_updated` and keeps a slow polling fallback.
 
 ---
 
-## 11. Tool Safety and Analytics
+## 12. Tool Safety and Analytics
 
-Every internal action runs through `executeSafely`.
+Every tool runs through `AgentFunctions.run`.
 
 It:
 
 1. Starts a latency timer
 2. Executes the service action
-3. Records the tool name, latency, and success status
-4. Records failures in analytics
-5. Converts thrown errors into `success: false`
+3. Converts thrown errors into `success: false` (see section 2)
+4. Records the tool name, latency and success status **in the background** (never awaited, so analytics cannot delay the reply)
+5. Records unexpected failures in analytics
 6. Prevents a tool error from crashing the agent worker
-
-Conceptual signature:
-
-```ts
-private async executeSafely(
-  toolName: string,
-  action: () => Promise<AgentFunctionResult>,
-): Promise<AgentFunctionResult>
-```
 
 Tool analytics include:
 
@@ -571,7 +580,7 @@ createdAt
 
 ---
 
-## 12. Recommended Ordering Flow
+## 13. Recommended Ordering Flow
 
 ### Full menu request
 
@@ -585,8 +594,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    U[Customer names an item] --> SM[searchMenu]
-    SM --> GI[getMenuItem]
+    U[Customer names an item] --> GI[getMenuItem with the name]
     GI --> Q[Collect required modifiers]
     Q --> AC[addToCart]
 ```
@@ -609,6 +617,18 @@ flowchart TD
     I --> J
 ```
 
+### Removing an item
+
+```mermaid
+flowchart LR
+    U[Customer asks to remove an item] --> GC[getCart]
+    GC --> M{One matching line?}
+    M -->|Yes| RC[removeFromCart with the line id]
+    M -->|Several| Q[Ask which one]
+    Q --> RC
+    RC --> S[Say what was removed]
+```
+
 ### Final confirmation
 
 ```mermaid
@@ -624,11 +644,11 @@ flowchart LR
 
 ---
 
-## 13. Design Decisions
+## 14. Design Decisions
 
-### Compact successful results
+### Compact results
 
-The wrapper removes fields that are not needed for the next LLM decision. This reduces repeated prompt tokens while leaving backend business logic unchanged.
+`AgentFunctions` builds one compact payload per tool, containing only what the next LLM decision needs. This reduces repeated prompt tokens.
 
 ### Full failure details
 
@@ -648,10 +668,11 @@ Every call uses its own session ID and cart, preventing callers from sharing sta
 
 ---
 
-## 14. Current Limitations
+## 15. Current Limitations
 
 - Conversation history still contributes most of the prompt-token growth
 - LLM provider TPM limits can interrupt long or tool-heavy sessions
 - STT endpointing can mishear short modifier answers
-- Cart removal and editing are not central public tools in the current voice flow
+- Quantities and options cannot be edited in place by voice: the agent removes the line and adds the item again
+- Clearing the whole cart is not a voice tool (the cart UI can do it)
 - Payments, delivery addresses, SMS, and email confirmation are outside the completed POC flow

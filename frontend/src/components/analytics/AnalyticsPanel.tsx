@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ElementType } from "react";
 import {
   Activity,
@@ -18,72 +18,20 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-import { analyticsApi, type AnalyticsSession, type AnalyticsSummary } from "@/api/analytics.api";
-
-type TimelineEvent = {
-  _id?: string;
-  type: "transcript" | "tool" | "order" | "error";
-  role?: "user" | "assistant" | null;
-  text?: string;
-  toolName?: string;
-  toolInput?: unknown;
-  toolOutput?: unknown;
-  latencyMs?: number;
-  success?: boolean;
-  createdAt?: string;
-};
-
-type AnalyticsSessionWithTimeline = AnalyticsSession & {
-  timelineEvents?: TimelineEvent[];
-};
-
-function formatNumber(value?: number) {
-  return Number(value ?? 0).toLocaleString();
-}
-
-function formatDuration(seconds?: number) {
-  const total = Number(seconds ?? 0);
-
-  if (total <= 0) return "0s";
-
-  const mins = Math.floor(total / 60);
-  const secs = Math.round(total % 60);
-
-  if (mins <= 0) return `${secs}s`;
-
-  return `${mins}m ${secs}s`;
-}
-
-function formatMs(value?: number) {
-  const ms = Math.round(Number(value ?? 0));
-
-  if (ms <= 0) return "0ms";
-
-  if (ms >= 1000) {
-    return `${(ms / 1000).toFixed(2)}s`;
-  }
-
-  return `${ms}ms`;
-}
-
-function formatDate(value?: string | null) {
-  if (!value) return "—";
-
-  return new Date(value).toLocaleString([], {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
-function formatTime(value?: string | null) {
-  if (!value) return "";
-
-  return new Date(value).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
+import {
+  analyticsApi,
+  type AnalyticsSession,
+  type AnalyticsSessionDetail,
+  type AnalyticsSummary,
+  type TimelineEvent,
+} from "@/api/analytics.api";
+import {
+  formatDate,
+  formatDuration,
+  formatMs,
+  formatNumber,
+  formatTimeWithSeconds,
+} from "@/lib/format";
 
 function getStatusClass(status?: string) {
   if (status === "completed") {
@@ -97,17 +45,14 @@ function getStatusClass(status?: string) {
   return "bg-yellow-500/15 text-yellow-600";
 }
 
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  helper,
-}: {
+type StatCardProps = {
   label: string;
   value: string | number;
   icon: ElementType;
   helper?: string;
-}) {
+};
+
+function StatCard({ label, value, icon: Icon, helper }: StatCardProps) {
   return (
     <div className="min-h-[112px] rounded-xl border border-border bg-card p-5">
       <div className="flex items-start justify-between gap-3">
@@ -122,6 +67,61 @@ function StatCard({
     </div>
   );
 }
+
+function getStatCards(summary: AnalyticsSummary | null): StatCardProps[] {
+  const successRate =
+    summary && summary.totalCalls > 0
+      ? Math.round((summary.ordersPlaced / summary.totalCalls) * 100)
+      : 0;
+
+  return [
+    { label: "Total calls", value: formatNumber(summary?.totalCalls), icon: Activity },
+    { label: "Orders placed", value: formatNumber(summary?.ordersPlaced), icon: ShoppingCart },
+    { label: "Success rate", value: `${successRate}%`, icon: CheckCircle2 },
+    { label: "Completed calls", value: formatNumber(summary?.completedCalls), icon: BarChart3 },
+    { label: "Total turns", value: formatNumber(summary?.totalTurns), icon: Clock },
+    { label: "Tool calls", value: formatNumber(summary?.totalToolCalls), icon: Wrench },
+    { label: "Cart updates", value: formatNumber(summary?.totalCartUpdates), icon: ShoppingCart },
+    {
+      label: "Avg call duration",
+      value: formatDuration(summary?.averageDurationSeconds),
+      icon: Timer,
+    },
+    { label: "Total tokens", value: formatNumber(summary?.totalTokens), icon: Zap },
+    { label: "Prompt tokens", value: formatNumber(summary?.totalPromptTokens), icon: Cpu },
+    {
+      label: "Completion tokens",
+      value: formatNumber(summary?.totalCompletionTokens),
+      icon: Cpu,
+    },
+    {
+      label: "Avg tool latency",
+      value: formatMs(summary?.averageLatency),
+      icon: Timer,
+      helper: "Backend tool calls",
+    },
+  ];
+}
+
+// Order and error events share one layout and differ only in colour and wording.
+const OUTCOME_STYLES = {
+  order: {
+    icon: CheckCircle2,
+    iconWrap: "bg-emerald-500/15",
+    iconColor: "text-emerald-600",
+    box: "border-emerald-500/20 bg-emerald-500/10",
+    text: "text-emerald-700",
+    fallback: "Order placed successfully.",
+  },
+  error: {
+    icon: AlertCircle,
+    iconWrap: "bg-red-500/15",
+    iconColor: "text-red-600",
+    box: "border-red-500/20 bg-red-500/10",
+    text: "text-red-700",
+    fallback: "Error occurred.",
+  },
+} as const;
 
 function TimelineRow({ event }: { event: TimelineEvent }) {
   if (event.type === "tool") {
@@ -150,49 +150,36 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
             </div>
           </div>
 
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{formatTime(event.createdAt)}</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (event.type === "order") {
-    return (
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/15">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-        </div>
-
-        <div className="min-w-0 flex-1 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2">
-          <p className="text-sm font-medium text-emerald-700">
-            {event.text || "Order placed successfully."}
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {formatTimeWithSeconds(event.createdAt)}
           </p>
-
-          {event.toolName ? (
-            <p className="mt-1 font-mono text-[11px] text-muted-foreground">{event.toolName}</p>
-          ) : null}
-
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{formatTime(event.createdAt)}</p>
         </div>
       </div>
     );
   }
 
-  if (event.type === "error") {
+  if (event.type === "order" || event.type === "error") {
+    const style = OUTCOME_STYLES[event.type];
+    const Icon = style.icon;
+
     return (
       <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-red-500/15">
-          <AlertCircle className="h-3.5 w-3.5 text-red-600" />
+        <div
+          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${style.iconWrap}`}
+        >
+          <Icon className={`h-3.5 w-3.5 ${style.iconColor}`} />
         </div>
 
-        <div className="min-w-0 flex-1 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2">
-          <p className="text-sm font-medium text-red-700">{event.text || "Error occurred."}</p>
+        <div className={`min-w-0 flex-1 rounded-lg border px-3 py-2 ${style.box}`}>
+          <p className={`text-sm font-medium ${style.text}`}>{event.text || style.fallback}</p>
 
           {event.toolName ? (
             <p className="mt-1 font-mono text-[11px] text-muted-foreground">{event.toolName}</p>
           ) : null}
 
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{formatTime(event.createdAt)}</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {formatTimeWithSeconds(event.createdAt)}
+          </p>
         </div>
       </div>
     );
@@ -224,7 +211,9 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
             {event.role ?? "assistant"}
           </span>
 
-          <span className="text-[11px] text-muted-foreground">{formatTime(event.createdAt)}</span>
+          <span className="text-[11px] text-muted-foreground">
+            {formatTimeWithSeconds(event.createdAt)}
+          </span>
         </div>
 
         <p className="mt-1 text-sm leading-snug">{event.text || "—"}</p>
@@ -233,19 +222,47 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
   );
 }
 
-function SessionCard({ session }: { session: AnalyticsSessionWithTimeline }) {
+function SessionCard({ session }: { session: AnalyticsSession }) {
   const [showTimeline, setShowTimeline] = useState(false);
-  const duration = session.durationSeconds ?? session.totalDuration ?? 0;
+  // The list endpoint has no timeline: the full session is fetched when the card is expanded.
+  const [detail, setDetail] = useState<AnalyticsSessionDetail | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
 
-  const timeline = (session.timelineEvents ?? [])
-    .slice()
-    .sort((a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime());
+  const timeline = useMemo(
+    () =>
+      (detail?.timelineEvents ?? [])
+        .slice()
+        .sort(
+          (a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime(),
+        ),
+    [detail],
+  );
+
+  const loadTimeline = async () => {
+    try {
+      setTimelineLoading(true);
+      setTimelineError(null);
+
+      setDetail(await analyticsApi.getSession(session.sessionId));
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Failed to load timeline");
+    } finally {
+      setTimelineLoading(false);
+    }
+  };
+
+  const toggleTimeline = () => {
+    if (!showTimeline) void loadTimeline();
+
+    setShowTimeline(!showTimeline);
+  };
 
   const metrics = [
     ["Turns", formatNumber(session.totalTurns)],
     ["Tools", formatNumber(session.toolCalls)],
     ["Cart updates", formatNumber(session.cartUpdates)],
-    ["Duration", formatDuration(duration)],
+    ["Duration", formatDuration(session.durationSeconds)],
 
     ["User turns", formatNumber(session.userTurns)],
     ["Agent turns", formatNumber(session.assistantTurns)],
@@ -255,11 +272,6 @@ function SessionCard({ session }: { session: AnalyticsSessionWithTimeline }) {
     ["Total tokens", formatNumber(session.totalTokens)],
     ["Prompt tokens", formatNumber(session.promptTokens)],
     ["Completion tokens", formatNumber(session.completionTokens)],
-    ["Cached tokens", formatNumber(session.cachedPromptTokens)],
-
-    // ["LLM duration", formatMs(session.llmDurationMs)],
-    // ["LLM TTFT", formatMs(session.llmTtftMs)],
-    // ["Avg LLM duration", formatMs(session.llmAverageDurationMs)],
   ];
 
   return (
@@ -291,34 +303,38 @@ function SessionCard({ session }: { session: AnalyticsSessionWithTimeline }) {
         ))}
       </div>
 
-      {timeline.length > 0 && (
-        <div className="mt-5 border-t border-border pt-4">
-          <button
-            type="button"
-            onClick={() => setShowTimeline(!showTimeline)}
-            className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2 hover:bg-muted/50"
-          >
-            <div className="text-left">
-              <p className="text-sm font-medium">Timeline</p>
-              <p className="text-xs text-muted-foreground">{timeline.length} events</p>
-            </div>
+      <div className="mt-5 border-t border-border pt-4">
+        <button
+          type="button"
+          onClick={toggleTimeline}
+          className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2 hover:bg-muted/50"
+        >
+          <div className="text-left">
+            <p className="text-sm font-medium">Timeline</p>
+            <p className="text-xs text-muted-foreground">
+              {detail ? `${timeline.length} events` : "Show events"}
+            </p>
+          </div>
 
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 transition-transform ${
-                showTimeline ? "rotate-180" : ""
-              }`}
-            />
-          </button>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform ${showTimeline ? "rotate-180" : ""}`}
+          />
+        </button>
 
-          {showTimeline && (
-            <div className="mt-3 max-h-96 space-y-3 overflow-y-auto rounded-lg border border-dashed border-border bg-muted/20 p-3 pr-1">
-              {timeline.map((event, index) => (
-                <TimelineRow key={event._id ?? index} event={event} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        {showTimeline && (
+          <div className="mt-3 max-h-96 space-y-3 overflow-y-auto rounded-lg border border-dashed border-border bg-muted/20 p-3 pr-1">
+            {timelineLoading && !detail ? (
+              <p className="text-sm text-muted-foreground">Loading timeline...</p>
+            ) : timelineError && !detail ? (
+              <p className="text-sm text-red-600">{timelineError}</p>
+            ) : timeline.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No events recorded.</p>
+            ) : (
+              timeline.map((event, index) => <TimelineRow key={event._id ?? index} event={event} />)
+            )}
+          </div>
+        )}
+      </div>
 
       {session.errors && session.errors.length > 0 && (
         <div className="mt-4 rounded-md bg-red-500/10 p-3 text-xs text-red-600">
@@ -331,7 +347,7 @@ function SessionCard({ session }: { session: AnalyticsSessionWithTimeline }) {
 
 export default function AnalyticsPanel() {
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
-  const [sessions, setSessions] = useState<AnalyticsSessionWithTimeline[]>([]);
+  const [sessions, setSessions] = useState<AnalyticsSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -346,7 +362,7 @@ export default function AnalyticsPanel() {
       ]);
 
       setSummary(summaryData);
-      setSessions(sessionsData as AnalyticsSessionWithTimeline[]);
+      setSessions(sessionsData);
     } catch (err) {
       console.error("[ANALYTICS LOAD ERROR]", err);
 
@@ -389,18 +405,13 @@ export default function AnalyticsPanel() {
     );
   }
 
-  const successRate =
-    summary && summary.totalCalls > 0
-      ? Math.round((summary.ordersPlaced / summary.totalCalls) * 100)
-      : 0;
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Overview</h2>
           <p className="text-sm text-muted-foreground">
-            Voice session, timeline, tool-call, cart, order, token, and LLM latency analytics.
+            Voice session, timeline, tool-call, cart, order, and token analytics.
           </p>
         </div>
 
@@ -415,78 +426,9 @@ export default function AnalyticsPanel() {
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-        <StatCard label="Total calls" value={formatNumber(summary?.totalCalls)} icon={Activity} />
-
-        <StatCard
-          label="Orders placed"
-          value={formatNumber(summary?.ordersPlaced)}
-          icon={ShoppingCart}
-        />
-
-        <StatCard label="Success rate" value={`${successRate}%`} icon={CheckCircle2} />
-
-        <StatCard
-          label="Completed calls"
-          value={formatNumber(summary?.completedCalls)}
-          icon={BarChart3}
-        />
-
-        <StatCard label="Total turns" value={formatNumber(summary?.totalTurns)} icon={Clock} />
-
-        <StatCard label="Tool calls" value={formatNumber(summary?.totalToolCalls)} icon={Wrench} />
-
-        <StatCard
-          label="Cart updates"
-          value={formatNumber(summary?.totalCartUpdates)}
-          icon={ShoppingCart}
-        />
-
-        <StatCard
-          label="Avg call duration"
-          value={formatDuration(summary?.averageDurationSeconds)}
-          icon={Timer}
-        />
-
-        <StatCard label="Total tokens" value={formatNumber(summary?.totalTokens)} icon={Zap} />
-
-        <StatCard
-          label="Prompt tokens"
-          value={formatNumber(summary?.totalPromptTokens)}
-          icon={Cpu}
-        />
-
-        <StatCard
-          label="Completion tokens"
-          value={formatNumber(summary?.totalCompletionTokens)}
-          icon={Cpu}
-        />
-
-        <StatCard
-          label="Cached tokens"
-          value={formatNumber(summary?.totalCachedPromptTokens)}
-          icon={Cpu}
-        />
-
-        <StatCard
-          label="Avg tool latency"
-          value={formatMs(summary?.averageLatency)}
-          icon={Timer}
-          helper="Backend tool calls"
-        />
-
-        {/* <StatCard
-          label="Avg TTFT"
-          value={formatMs(summary?.averageLlmTtftMs)}
-          icon={Timer}
-          helper="LLM first token"
-        />
-
-        <StatCard
-          label="Avg LLM duration"
-          value={formatMs(summary?.averageLlmDurationMs)}
-          icon={Timer}
-          helper="LLM response time"
-        /> */}
+        {getStatCards(summary).map((card) => (
+          <StatCard key={card.label} {...card} />
+        ))}
       </div>
 
       <div className="rounded-lg border border-border bg-card">
