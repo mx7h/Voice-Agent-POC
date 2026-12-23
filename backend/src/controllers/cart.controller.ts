@@ -1,71 +1,55 @@
 import type { Request, Response } from "express";
-import asyncHandler from "express-async-handler";
 import { StatusCodes } from "http-status-codes";
 
 import { cartService } from "../services/index.js";
+import { successResponse } from "../utils/api-response.js";
 
 export class CartController {
   /**
    * GET /api/v1/cart/:sessionId
    */
-  getCart = asyncHandler(async (req: Request, res: Response) => {
+  getCart = async (req: Request, res: Response) => {
     const cart = await cartService.getCart(req.params.sessionId as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Cart fetched successfully",
-      data: cart,
-    });
-  });
+    successResponse(res, cart, "Cart fetched successfully");
+  };
 
   /**
    * POST /api/v1/cart/:sessionId/items
    */
-  addToCart = asyncHandler(async (req: Request, res: Response) => {
-    const { menuId, quantity, selectedModifiers } = req.body;
+  addToCart = async (req: Request, res: Response) => {
+    const { menuId, quantity, selectedModifiers } = req.body ?? {};
 
-    const cart = await cartService.addToCart(
+    const { cart } = await cartService.addToCart(
       req.params.sessionId as string,
       menuId,
       quantity,
-      selectedModifiers
+      selectedModifiers,
     );
 
-    res.status(StatusCodes.CREATED).json({
-      success: true,
-      message: "Item added to cart successfully",
-      data: cart,
-    });
-  });
+    successResponse(res, cart, "Item added to cart successfully", StatusCodes.CREATED);
+  };
 
   /**
    * DELETE /api/v1/cart/:sessionId/items/:cartItemId
    */
-  removeFromCart = asyncHandler(async (req: Request, res: Response) => {
-    const cart = await cartService.removeFromCart(
+  removeFromCart = async (req: Request, res: Response) => {
+    const { cart } = await cartService.removeFromCart(
       req.params.sessionId as string,
-      req.params.cartItemId as string
+      req.params.cartItemId as string,
     );
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Item removed from cart successfully",
-      data: cart,
-    });
-  });
+    successResponse(res, cart, "Item removed from cart successfully");
+  };
 
   /**
    * DELETE /api/v1/cart/:sessionId
    */
-  clearCart = asyncHandler(async (req: Request, res: Response) => {
+  clearCart = async (req: Request, res: Response) => {
     const cart = await cartService.clearCart(req.params.sessionId as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Cart cleared successfully",
-      data: cart,
-    });
-  });
+    successResponse(res, cart, "Cart cleared successfully");
+  };
 }
 
 export const cartController = new CartController();

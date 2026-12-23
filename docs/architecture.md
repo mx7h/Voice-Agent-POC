@@ -12,7 +12,7 @@ The system combines:
 - Deepgram for speech-to-text and text-to-speech
 - Groq for LLM reasoning and tool selection
 - Redis for active sessions and carts
-- MongoDB for persistent restaurant, menu, order, call-log, and analytics data
+- MongoDB for persistent restaurant, menu, order, and analytics data
 
 ## 2. High-Level Architecture
 
@@ -88,33 +88,32 @@ Main responsibilities:
 - Publish microphone audio
 - Play the agent's audio response
 - Display caller and agent transcripts
-- Poll the cart API for live cart updates
+- Refresh the cart when the agent signals a change over the LiveKit data channel (with a slow polling fallback)
 - Display menu, orders, analytics, and status information
-- Keep the active session ID consistent across UI, cart polling, analytics, and LiveKit
+- Keep the active session ID consistent across UI, cart refresh, analytics, and LiveKit
 
 Main frontend modules:
 
 ```text
 src/
-├── api/
-│   ├── analytics.api.ts
-│   ├── cart.api.ts
-│   ├── menu.api.ts
-│   ├── order.api.ts
-│   ├── session.api.ts
-│   └── callLog.api.ts
+├── api/                  # one axios module per backend resource (*.api.ts)
 ├── components/
-│   ├── VoiceRecorder.tsx
-│   ├── MenuItemCard.tsx
-│   ├── StatusBar.tsx
-│   └── AnalyticsPanel.tsx
-├── hooks/
-│   ├── useBootstrap.ts
-│   └── useCartPolling.ts
+│   ├── analytics/        # AnalyticsPanel
+│   ├── cart/             # CartPanel, CartItemRow, PlaceOrderButton
+│   ├── common/           # EmptyState, ErrorBoundary, Loading
+│   ├── layout/           # AppShell, Header, StatusBar
+│   ├── menu/             # MenuList, MenuItemCard, MenuCategories, MenuSearch
+│   ├── order/            # OrderDetails, OrderStatusBadge
+│   ├── restaurant/       # RestaurantInfo, RestaurantStatusBadge
+│   ├── transcript/       # TranscriptPanel, VoiceCallButton (LiveKit call)
+│   └── ui/               # shadcn/ui primitives (generated)
+├── hooks/                # useBootstrap, useCartPolling, useOnline, useOrderPlaced
+├── lib/                  # errors, format, utils (shadcn cn helper)
+├── pages/                # one folder per route, each with index.tsx
 ├── redux/
-│   ├── slices/
+│   ├── slices/           # cart, menu, order, restaurant, session, transcript
+│   ├── hooks.ts
 │   └── store.ts
-├── pages/
 └── types/
 ```
 
@@ -191,16 +190,15 @@ sequenceDiagram
     A->>R: Read active session/cart
 ```
 
-The following values must always match:
+The following values must always match (the LiveKit participant identity is **not** one of them: every token gets its own `caller-<uuid>` identity, so a second client can never replace the first):
 
 ```text
 Frontend Redux session ID
 Frontend active session ID
 LiveKit room name
-LiveKit participant identity
 Agent session ID
 Redis session key
-Cart polling session ID
+Cart refresh session ID
 Analytics session ID
 ```
 
@@ -330,22 +328,25 @@ The cart is stored in Redis because it is temporary, frequently updated, and sha
 flowchart LR
     A[Agent addToCart Tool] --> CS[Cart Service]
     CS --> R[(Redis Session Cart)]
-    F[Frontend Cart Poller] --> API[GET /cart/:sessionId]
+    A -->|data channel: cart_updated| F[Frontend]
+    F --> API[GET /cart/:sessionId]
     API --> CS
     CS --> R
     R --> API
     API --> F
+    P[Fallback poller, every 5 s] --> API
 ```
 
-Frontend cart updates use REST polling approximately every 1.5 seconds.
+When the agent changes the cart or places an order it publishes a small JSON message on the LiveKit room data channel (topic `app`): `{"type":"cart_updated"}` or `{"type":"order_placed","orderId":"..."}`. The frontend refetches the cart (or opens the order page) immediately.
 
-Reasons for using polling in this POC:
+A slow REST poll (every 5 seconds, skipped when nothing changed) remains as a fallback.
 
-- Simple cross-process behavior
-- No Socket.IO synchronization dependency
-- Works across Render backend and LiveKit Cloud agent
-- Easier debugging
+Why this design:
+
+- Works across the Render backend and the LiveKit Cloud agent, which are separate processes
+- No Socket.IO dependency
 - Same Redis cart is visible to both agent and frontend
+- Every cart or order change runs under a per-session Redis lock, so the agent, the REST API and a double click cannot overwrite each other (reads extend the 30 minute session timeout)
 
 ## 8. Menu and Modifier Model
 
@@ -474,7 +475,6 @@ Used for persistent data:
 - Menus
 - Orders
 - Analytics
-- Call logs, when enabled
 
 ## 11. Analytics Architecture
 
@@ -641,7 +641,7 @@ The session ID must not be created independently in multiple components.
 
 Current approach:
 
-- `VoiceRecorder` creates the voice session
+- `VoiceCallButton` creates the voice session
 - Manual menu/cart actions create a session only when none exists
 - Bootstrap no longer auto-creates or restores stale sessions
 - Cart polling receives the active session ID directly
@@ -679,15 +679,14 @@ Current optimization areas:
 - Limit conversation history
 - Use a faster Groq model for demo and low latency
 - Keep Redis for active cart/session data
-- Poll cart at a controlled interval
+- Push cart changes over the LiveKit data channel and poll only as a slow fallback
 - Avoid duplicate frontend session creation
 
 ## 17. Known Architectural Limitations
 
 - The POC uses browser voice instead of production SIP telephony
-- Cart updates use polling instead of server push
+- Cart updates rely on the LiveKit data channel with a polling fallback; there is no general server push for other data
 - LLM history can increase token usage over long calls
-- TTFT and LLM duration can remain zero when not exposed by provider events
 - Third-party rate limits may affect the voice experience
 - Payments are not included
 - SMS and email confirmation may be stubbed rather than sent through production providers
@@ -695,7 +694,6 @@ Current optimization areas:
 ## 18. Future Architecture Improvements
 
 - SIP/phone number integration
-- WebSocket or LiveKit data-channel cart updates
 - Conversation memory trimming and summarization
 - Provider fallback for STT, TTS, and LLM
 - Background notification queue

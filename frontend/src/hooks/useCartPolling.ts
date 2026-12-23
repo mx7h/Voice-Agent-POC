@@ -1,67 +1,49 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { cartApi } from "@/api/cart.api";
-import { useAppDispatch } from "@/redux/hooks";
+import { useAppDispatch, useAppStore } from "@/redux/hooks";
 import { setCart } from "@/redux/slices/cartSlice";
+import { clearSession } from "@/redux/slices/sessionSlice";
+import { isSessionNotFound } from "@/lib/errors";
 
-export function useCartPolling(
-  enabled: boolean,
-  sessionId: string | null,
-) {
+const POLL_INTERVAL_MS = 5000;
+
+// Fallback for the LiveKit `cart_updated` push: re-reads the cart while a voice call is active.
+export function useCartPolling(enabled: boolean, sessionId: string | null) {
   const dispatch = useAppDispatch();
-
-  const intervalRef = useRef<number | null>(null);
-  const inFlightRef = useRef(false);
+  const store = useAppStore();
 
   useEffect(() => {
-    const stopPolling = () => {
-      if (intervalRef.current !== null) {
-        window.clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-
-    stopPolling();
-
-    if (!enabled || !sessionId) {
-      dispatch(setCart(null));
-      return stopPolling;
-    }
+    if (!enabled || !sessionId) return;
 
     let active = true;
+    let inFlight = false;
 
-    console.log("[CART POLLING START]", { sessionId });
-
-    const fetchCart = async () => {
-      if (inFlightRef.current) return;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
 
       try {
-        inFlightRef.current = true;
-
-        console.log("[CART POLLING FETCH]", sessionId);
-
         const cart = await cartApi.get(sessionId);
 
-        console.log("[CART POLLING RESULT]", cart);
-
-        if (active) {
+        // Skip identical carts so an idle poll doesn't re-render every cart subscriber.
+        if (active && JSON.stringify(cart) !== JSON.stringify(store.getState().cart.cart)) {
           dispatch(setCart(cart));
         }
       } catch (error) {
-        if (active) {
-          console.warn("[CART POLLING ERROR]", error);
-        }
+        if (!active) return;
+        if (isSessionNotFound(error)) dispatch(clearSession());
+        else console.warn("[CART POLLING ERROR]", error);
       } finally {
-        inFlightRef.current = false;
+        inFlight = false;
       }
     };
 
-    void fetchCart();
-
-    intervalRef.current = window.setInterval(fetchCart, 1500);
+    void poll();
+    const interval = window.setInterval(poll, POLL_INTERVAL_MS);
 
     return () => {
       active = false;
-      stopPolling();
+      window.clearInterval(interval);
     };
-  }, [enabled, sessionId, dispatch]);
+  }, [enabled, sessionId, dispatch, store]);
 }

@@ -1,74 +1,47 @@
 import type { Request, Response } from "express";
-import asyncHandler from "express-async-handler";
-import { StatusCodes } from "http-status-codes";
 
 import { restaurantService } from "../services/index.js";
+import { successResponse } from "../utils/api-response.js";
 
 export class RestaurantController {
   /**
    * GET /api/v1/restaurant
    */
-  getRestaurant = asyncHandler(async (_req: Request, res: Response) => {
+  getRestaurant = async (_req: Request, res: Response) => {
     const restaurant = await restaurantService.getRestaurant();
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Restaurant fetched successfully",
-      data: restaurant,
-    });
-  });
+    successResponse(res, restaurant, "Restaurant fetched successfully");
+  };
 
   /**
    * GET /api/v1/restaurant/:id
    */
-  getRestaurantById = asyncHandler(async (req: Request, res: Response) => {
-    const restaurant = await restaurantService.getRestaurantById(
-      req.params.id as string
-    );
+  getRestaurantById = async (req: Request, res: Response) => {
+    const restaurant = await restaurantService.getRestaurantById(req.params.id as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Restaurant fetched successfully",
-      data: restaurant,
-    });
-  });
+    successResponse(res, restaurant, "Restaurant fetched successfully");
+  };
 
   /**
    * PATCH /api/v1/restaurant/:id
    */
-  updateRestaurant = asyncHandler(async (req: Request, res: Response) => {
-    const restaurant = await restaurantService.updateRestaurant(
-      req.params.id as string,
-      req.body
-    );
+  updateRestaurant = async (req: Request, res: Response) => {
+    const restaurant = await restaurantService.updateRestaurant(req.params.id as string, req.body);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Restaurant updated successfully",
-      data: restaurant,
-    });
-  });
+    successResponse(res, restaurant, "Restaurant updated successfully");
+  };
 
   /**
    * PATCH /api/v1/restaurant/:id/status
    */
-  updateRestaurantStatus = asyncHandler(
-    async (req: Request, res: Response) => {
-      const { isOpen } = req.body;
+  updateRestaurantStatus = async (req: Request, res: Response) => {
+    const restaurant = await restaurantService.updateRestaurantStatus(
+      req.params.id as string,
+      req.body?.isOpen,
+    );
 
-      const restaurant =
-        await restaurantService.updateRestaurantStatus(
-          req.params.id as string,
-          isOpen
-        );
-
-      res.status(StatusCodes.OK).json({
-        success: true,
-        message: "Restaurant status updated successfully",
-        data: restaurant,
-      });
-    }
-  );
+    successResponse(res, restaurant, "Restaurant status updated successfully");
+  };
 }
 
 export const restaurantController = new RestaurantController();

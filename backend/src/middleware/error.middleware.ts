@@ -1,12 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
-import { ApiError } from "../utils/ApiError.js";
+import { ApiError } from "../utils/api-error.js";
 
-export const errorMiddleware = (
-  err: Error,
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
+export const errorMiddleware = (err: Error, req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof ApiError) {
     const apiErr = err as ApiError;
     return res.status(apiErr.statusCode).json({

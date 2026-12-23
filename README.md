@@ -16,7 +16,7 @@ A customer can speak naturally with the AI agent, ask about the menu, select req
 - Tool-based menu and ordering workflow
 - Menu search and item lookup
 - Required and optional modifier handling
-- Live cart updates using REST polling
+- Live cart updates pushed over the LiveKit data channel (with a slow REST polling fallback)
 - Redis-backed session and cart management
 - MongoDB order persistence
 - Live caller and agent transcript
@@ -30,14 +30,15 @@ A customer can speak naturally with the AI agent, ask about the menu, select req
 
 The AI agent uses structured tools instead of inventing menu or order information.
 
-| Tool          | Purpose                                         |
-| ------------- | ----------------------------------------------- |
-| `listMenu`    | Returns all available menu items                |
-| `searchMenu`  | Searches menu items using customer words        |
-| `getMenuItem` | Returns item details and modifier choices       |
-| `addToCart`   | Adds a validated item and modifiers to the cart |
-| `getCart`     | Returns current cart items and totals           |
-| `placeOrder`  | Places the order after customer confirmation    |
+| Tool             | Purpose                                         |
+| ---------------- | ----------------------------------------------- |
+| `listMenu`       | Returns all available menu items                |
+| `searchMenu`     | Searches menu items using customer words        |
+| `getMenuItem`    | Returns item details and modifier choices       |
+| `addToCart`      | Adds a validated item and modifiers to the cart |
+| `removeFromCart` | Removes an item line from the cart              |
+| `getCart`        | Returns current cart items and totals           |
+| `placeOrder`     | Places the order after customer confirmation    |
 
 ## Example Conversation
 
@@ -92,7 +93,7 @@ flowchart LR
 4. The customer joins a LiveKit room whose room name matches the session ID.
 5. The LiveKit agent receives the room and uses it as the active ordering session.
 6. The agent uses tools to read menu data and update the cart.
-7. The frontend polls the cart API and displays live updates.
+7. When the agent changes the cart or places an order it signals the browser over the LiveKit data channel; the frontend refetches the cart (a slow polling fallback also runs) and displays live updates.
 8. After confirmation, the order is saved in MongoDB.
 9. The cart is cleared and the order appears in the Orders page.
 10. Analytics are stored and displayed in the dashboard.
@@ -188,6 +189,15 @@ REDIS_URL=rediss://default:password@host.upstash.io:6379
 LIVEKIT_URL=wss://your-project.livekit.cloud
 LIVEKIT_API_KEY=your_livekit_api_key
 LIVEKIT_API_SECRET=your_livekit_api_secret
+
+# Protects the admin routes (analytics reads, all-orders list, order status and restaurant updates).
+# Required in production: without it those routes answer 503.
+ADMIN_API_KEY=a_long_random_string
+
+# Optional: contact details attached to every order (the voice flow does not collect them yet)
+# DEFAULT_CUSTOMER_NAME=Mohit
+# DEFAULT_CUSTOMER_PHONE=1234567890
+# DEFAULT_CUSTOMER_EMAIL=mohit@example.com
 ```
 
 ### Agent secrets
@@ -211,6 +221,10 @@ LiveKit Cloud injects the agent connection credentials automatically during depl
 
 ```env
 VITE_API_URL=http://localhost:5000/api/v1
+
+# Optional, demo-grade: sent as x-admin-key so the analytics dashboard can read admin routes.
+# VITE_* values end up in the browser bundle, so do not reuse a real secret.
+# VITE_ADMIN_API_KEY=a_long_random_string
 ```
 
 The frontend receives both the LiveKit token and LiveKit URL from the backend token endpoint.
@@ -311,7 +325,12 @@ http://localhost:8080
   "server:start": "node dist/server.js",
   "server:start:local": "node --env-file=.env dist/server.js",
   "agent:start": "node --max-old-space-size=2048 dist/agent/index.js start",
-  "start": "npm run agent:start"
+  "start": "npm run agent:start",
+  "start:all": "concurrently \"npm run server:start\" \"npm run agent:start\"",
+  "typecheck": "tsc --noEmit",
+  "lint": "eslint .",
+  "format": "prettier --write .",
+  "format:check": "prettier --check ."
 }
 ```
 
@@ -464,7 +483,7 @@ lk agent logs
 - Optional modifier handling
 - Cart addition
 - Cart quantity updates
-- Live cart polling
+- Live cart updates
 - Order placement
 - Cart clearing after order
 - Orders dashboard
@@ -477,7 +496,6 @@ lk agent logs
 - Token usage can be optimized further by reducing prompt size, tool descriptions, and conversation history.
 - The current POC uses a web voice interface rather than a production SIP/phone integration.
 - Payments are outside the current POC scope.
-- LLM TTFT and LLM duration may display `0ms` when the provider usage event does not expose those values.
 - Render free services may introduce cold-start delays.
 - The agent depends on third-party service limits from Groq, Deepgram, LiveKit, MongoDB Atlas, and Upstash.
 
@@ -489,7 +507,7 @@ lk agent logs
 - Payment integration
 - Customer authentication
 - Admin menu management
-- Improved call logs and transcript storage
+- Improved transcript storage
 - Multi-restaurant support
 - Retry and fallback providers for STT, TTS, and LLM
 - More advanced analytics and observability

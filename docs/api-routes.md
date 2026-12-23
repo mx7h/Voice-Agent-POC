@@ -44,32 +44,35 @@ The exact fields inside `data` depend on the route.
 
 ## 3. Route Summary
 
-| Area       | Method   | Route                                |
-| ---------- | -------- | ------------------------------------ |
-| Health     | `GET`    | `/health`                            |
-| Sessions   | `POST`   | `/sessions`                          |
-| Sessions   | `GET`    | `/sessions/:sessionId`               |
-| LiveKit    | `GET`    | `/livekit/token/:sessionId`          |
-| Restaurant | `GET`    | `/restaurants`                       |
-| Menu       | `GET`    | `/menu`                              |
-| Menu       | `GET`    | `/menu/search?query=...`             |
-| Menu       | `GET`    | `/menu/:menuId`                      |
-| Cart       | `GET`    | `/cart/:sessionId`                   |
-| Cart       | `POST`   | `/cart/:sessionId/items`             |
-| Cart       | `DELETE` | `/cart/:sessionId/items/:cartItemId` |
-| Cart       | `DELETE` | `/cart/:sessionId`                   |
-| Orders     | `POST`   | `/orders/:sessionId`                 |
-| Orders     | `GET`    | `/orders`                            |
-| Orders     | `GET`    | `/orders/:orderId`                   |
-| Orders     | `PATCH`  | `/orders/:orderId/status`            |
-| Analytics  | `POST`   | `/analytics/:sessionId/start`        |
-| Analytics  | `POST`   | `/analytics/:sessionId/turn`         |
-| Analytics  | `POST`   | `/analytics/:sessionId/end`          |
-| Analytics  | `GET`    | `/analytics/summary`                 |
-| Analytics  | `GET`    | `/analytics`                         |
-| Analytics  | `GET`    | `/analytics/:sessionId`              |
-| Call logs  | `GET`    | `/call-logs`                         |
-| Call logs  | `GET`    | `/call-logs/:sessionId`              |
+| Area       | Method   | Route                                | Admin |
+| ---------- | -------- | ------------------------------------ | ----- |
+| Health     | `GET`    | `/health`                            |       |
+| Sessions   | `POST`   | `/sessions`                          |       |
+| Sessions   | `GET`    | `/sessions/:sessionId`               |       |
+| LiveKit    | `GET`    | `/livekit/token/:sessionId`          |       |
+| Restaurant | `GET`    | `/restaurant`                        |       |
+| Restaurant | `PATCH`  | `/restaurant/:id`                    | admin |
+| Restaurant | `PATCH`  | `/restaurant/:id/status`             | admin |
+| Menu       | `GET`    | `/menu`                              |       |
+| Menu       | `GET`    | `/menu/search?q=...`                 |       |
+| Menu       | `GET`    | `/menu/:menuId`                      |       |
+| Cart       | `GET`    | `/cart/:sessionId`                   |       |
+| Cart       | `POST`   | `/cart/:sessionId/items`             |       |
+| Cart       | `DELETE` | `/cart/:sessionId/items/:cartItemId` |       |
+| Cart       | `DELETE` | `/cart/:sessionId`                   |       |
+| Orders     | `POST`   | `/orders/:sessionId`                 |       |
+| Orders     | `GET`    | `/orders?sessionId=:sessionId`       |       |
+| Orders     | `GET`    | `/orders`                            | admin |
+| Orders     | `GET`    | `/orders/:orderId`                   |       |
+| Orders     | `PATCH`  | `/orders/:orderId/status`            | admin |
+| Analytics  | `POST`   | `/analytics/:sessionId/start`        |       |
+| Analytics  | `POST`   | `/analytics/:sessionId/turn`         |       |
+| Analytics  | `POST`   | `/analytics/:sessionId/end`          |       |
+| Analytics  | `GET`    | `/analytics/summary`                 | admin |
+| Analytics  | `GET`    | `/analytics/sessions`                | admin |
+| Analytics  | `GET`    | `/analytics/:sessionId`              | admin |
+
+Routes marked **admin** need the `x-admin-key` header (see [Security Notes](#13-security-notes)).
 
 ---
 
@@ -168,7 +171,10 @@ closed
 GET /livekit/token/:sessionId
 ```
 
-The route creates a short-lived token for the LiveKit room associated with the session.
+The route creates a short-lived (15 minute) token for the LiveKit room associated with the session.
+
+- The session must exist, otherwise the route returns `404 Session not found`.
+- Every token gets its own participant identity, so a second client can never replace the first one in a call.
 
 Example response:
 
@@ -406,24 +412,18 @@ Example response:
         "basePrice": 399,
         "selectedModifiers": [
           {
-            "modifierOptionId": "modifier-object-id",
             "groupName": "Entree",
             "optionName": "Burger",
-            "name": "Burger",
             "price": 0
           },
           {
-            "modifierOptionId": "modifier-object-id",
             "groupName": "Patty",
             "optionName": "Grilled Chicken",
-            "name": "Grilled Chicken",
             "price": 0
           },
           {
-            "modifierOptionId": "modifier-object-id",
             "groupName": "Side",
             "optionName": "Salad",
-            "name": "Salad",
             "price": 20
           }
         ],
@@ -473,9 +473,13 @@ The service validates:
 - Quantity is a positive integer
 - Required top-level modifiers are selected
 - Required nested modifiers are selected only for selected parent options
-- Group and option names are valid
+- Group and option names are valid (case-insensitive) and the option is available
 - Minimum and maximum selection rules are respected
-- Prices are loaded from the menu document rather than trusted from the client
+- Prices are loaded from the menu document. Any `price` sent by the client is ignored
+
+Send names only. `name` is accepted as an alias of `optionName`. Cart and order lines store each modifier as
+`{ groupName, optionName, price }`. Missing required groups return `400` with a message such as
+`Please select: Size`. The voice agent applies exactly the same rules.
 
 ### Remove an item
 
@@ -547,11 +551,21 @@ After successful placement:
 - The Redis cart is cleared
 - The session state becomes `order_placed`
 
-### Get all orders
+### Get the orders of a session
+
+```http
+GET /orders?sessionId=:sessionId
+```
+
+Returns the latest 50 orders placed from that session, newest first.
+
+### Get all orders (admin)
 
 ```http
 GET /orders
 ```
+
+Requires the `x-admin-key` header. Returns the latest 200 orders.
 
 ### Get one order
 
@@ -559,7 +573,7 @@ GET /orders
 GET /orders/:orderId
 ```
 
-### Update order status
+### Update order status (admin)
 
 ```http
 PATCH /orders/:orderId/status
@@ -569,11 +583,13 @@ Example request:
 
 ```json
 {
-  "status": "preparing"
+  "orderStatus": "preparing"
 }
 ```
 
-Supported order states are defined by the Order model. The confirmed ordering flow creates an order with a confirmed status.
+Supported states: `pending`, `confirmed`, `preparing`, `completed`, `cancelled`. The confirmed ordering flow creates an order with a confirmed status.
+
+Placing an order is atomic per session: the cart is checked, saved as an order and cleared under a session lock, so a double click can only create one order.
 
 ---
 
@@ -587,9 +603,8 @@ Tracked values include:
 - User and assistant turns
 - Prompt, completion, and total tokens
 - Cart updates
-- Tool calls and tool latency
-- LLM usage events
-- First-response and average latency
+- Tool calls and tool latency (the average ignores calls that measured 0 ms)
+- Latest cumulative LLM token usage
 - Errors
 - Order placement
 
@@ -662,56 +677,33 @@ Example response:
 }
 ```
 
-### Get all analytics sessions
+### Get all analytics sessions (admin)
 
 ```http
-GET /analytics
+GET /analytics/sessions
 ```
 
-### Get analytics by session
+Returns the latest 100 calls as summaries **without** their timelines. `orderId` is populated with
+`total`, `orderStatus` and `orderNumber` only.
+
+### Get analytics by session (admin)
 
 ```http
 GET /analytics/:sessionId
 ```
 
----
-
-## 12. Call Logs
-
-Call logs persist the voice-session timeline and transcript-related information used by the frontend.
-
-### Get all call logs
-
-```http
-GET /call-logs
-```
-
-### Get a call log by session
-
-```http
-GET /call-logs/:sessionId
-```
-
-A call log may include:
-
-- Session ID
-- Restaurant ID
-- Associated order ID
-- Call status
-- Transcript entries
-- Start and end timestamps
-- Duration
+Returns one call including its full `timelineEvents`.
 
 ---
 
-## 13. Session and Order Flow
+## 12. Session and Order Flow
 
 ```mermaid
 flowchart LR
     A[POST /sessions] --> B[GET /livekit/token/:sessionId]
     B --> C[Join LiveKit room]
     C --> D[Agent uses menu and cart tools]
-    D --> E[Frontend polls GET /cart/:sessionId]
+    D --> E[Agent pushes cart_updated, frontend refetches GET /cart/:sessionId]
     E --> F[Customer explicitly confirms]
     F --> G[POST /orders/:sessionId]
     G --> H[Order saved]
@@ -721,9 +713,13 @@ flowchart LR
 
 ---
 
-## 14. Security Notes
+## 13. Security Notes
 
 - Never expose MongoDB, Redis, LiveKit secret, Groq, or Deepgram credentials to the frontend.
+- **Admin routes** (marked _admin_ above: analytics reads, listing every order, order status changes and restaurant updates) require the `x-admin-key` header to equal the backend's `ADMIN_API_KEY`.
+  - With `ADMIN_API_KEY` unset, admin routes stay open **only** outside production (local development; a warning is logged). When `NODE_ENV=production` and the key is unset they answer `503`.
+  - The frontend sends the key when `VITE_ADMIN_API_KEY` is set. A key inside a browser bundle is only demo-grade protection; use a real sign-in before exposing the dashboard publicly.
+- A session id acts as the caller's secret: it unlocks that session's cart, orders and LiveKit token. Ids are random UUIDs, and the routes that list session ids are admin only.
 - The frontend may receive a short-lived LiveKit participant token.
 - Do not commit `.env` or `secrets.env`.
 - Rotate any credential that was committed or shared publicly.

@@ -1,29 +1,30 @@
+import { useRef } from "react";
 import toast from "react-hot-toast";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { placeOrder } from "@/redux/slices/orderSlice";
-import { setCart, fetchCart } from "@/redux/slices/cartSlice";
-import { useNavigate } from "react-router-dom";
+import { useOrderPlaced } from "@/hooks/useOrderPlaced";
+import { getErrorMessage } from "@/lib/errors";
 
 export default function PlaceOrderButton() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
+  const onOrderPlaced = useOrderPlaced();
   const sessionId = useAppSelector((s) => s.session.sessionId);
   const cart = useAppSelector((s) => s.cart.cart);
-  const loading = useAppSelector((s) => s.cart.loading);
-  const disabled = !sessionId || !cart || cart.items.length === 0 || loading;
+  const placing = useAppSelector((s) => s.order.loading);
+  const inFlightRef = useRef(false);
+  const disabled = !sessionId || !cart || cart.items.length === 0 || placing;
 
   const onPlace = async () => {
-    if (!sessionId) return;
+    // `placing` only updates after a re-render, so a fast double click needs the ref as well.
+    if (!sessionId || inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const order = await dispatch(placeOrder(sessionId)).unwrap();
-      // 1. Optimistic clear — instant UX
-      dispatch(setCart(null));
-      toast.success("Order placed!");
-      navigate(`/order/${order._id}`);
-      // 2. Reconcile with server — guarantees correctness even if cart:updated was missed
-      dispatch(fetchCart(sessionId));
+      onOrderPlaced(order._id, sessionId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Order failed");
+      toast.error(getErrorMessage(e, "Order failed"));
+    } finally {
+      inFlightRef.current = false;
     }
   };
 

@@ -12,9 +12,7 @@ export default function MenuList() {
     return items.filter((i) => {
       if (selectedCategory && i.category !== selectedCategory) return false;
       if (!q) return true;
-      return (
-        i.name.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q)
-      );
+      return i.name.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q);
     });
   }, [items, selectedCategory, query]);
 

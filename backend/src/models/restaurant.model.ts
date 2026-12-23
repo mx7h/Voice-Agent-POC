@@ -44,11 +44,11 @@ const restaurantSchema = new Schema(
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 export const Restaurant = model("Restaurant", restaurantSchema);
 
 restaurantSchema.index({
-    name: 1
+  name: 1,
 });

@@ -41,14 +41,16 @@ export interface MenuItem {
 }
 
 export interface SelectedModifier {
-modifierOptionId: string;
   groupName: string;
   optionName: string;
   price: number;
 }
 
+// What the UI sends when adding to the cart; the backend resolves prices from the menu.
+export type ModifierSelection = Pick<SelectedModifier, "groupName" | "optionName">;
+
 export interface CartItem {
-  _id?: string;
+  cartItemId: string;
   menuId: string;
   itemName: string;
   basePrice: number;
@@ -56,6 +58,9 @@ export interface CartItem {
   selectedModifiers?: SelectedModifier[];
   totalPrice: number;
 }
+
+// Placed orders keep the line items without the cart-only `cartItemId`.
+export type OrderItem = Omit<CartItem, "cartItemId">;
 
 export interface Cart {
   sessionId: string;
@@ -72,9 +77,9 @@ export interface Order {
   customerName: string;
   customerPhone: string;
   customerEmail: string;
-  items: CartItem[];
+  items: OrderItem[];
   subtotal: number;
-  tax?: number;
+  tax: number;
   discount?: number;
   total: number;
   orderStatus: "pending" | "confirmed" | "preparing" | "completed" | "cancelled";
@@ -82,48 +87,8 @@ export interface Order {
   updatedAt?: string;
 }
 
-export interface Analytics {
-  sessionId: string;
-  orderId?: string | null;
-  totalTurns: number;
-  totalTokens: number;
-  promptTokens: number;
-  completionTokens: number;
-  toolCalls: number;
-  firstResponseLatency: number;
-  averageLatency: number;
-  totalLatency: number;
-  totalDuration: number;
-  orderPlaced: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-  [key: string]: unknown;
-}
-
 export interface TranscriptEntry {
   role: "user" | "assistant";
   text: string;
   timestamp: string;
 }
-
-export interface ToolCall {
-  toolName: string;
-  arguments?: Record<string, unknown>;
-  result?: Record<string, unknown>;
-  executionTime: number;
-  timestamp: string;
-}
-
-export interface CallLog {
-  _id: string;
-  sessionId: string;
-  orderId?: string | null;
-  transcript?: TranscriptEntry[];
-  summary?: string;
-  toolCalls?: ToolCall[];
-  duration?: number;
-  startedAt: string;
-  endedAt?: string;
-  completed?: boolean;
-}
-

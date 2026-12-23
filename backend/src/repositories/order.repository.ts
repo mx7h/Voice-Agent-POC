@@ -1,4 +1,4 @@
-import { Order } from "../models/order.model.js";
+import { Order, type OrderStatus } from "../models/order.model.js";
 
 export class OrderRepository {
   /**
@@ -16,68 +16,30 @@ export class OrderRepository {
   }
 
   /**
-   * Get order by order number
+   * Get the most recent orders of one session
    */
-  async getOrderByNumber(orderNumber: string) {
-    return Order.findOne({ orderNumber }).lean();
+  async getOrdersBySession(sessionId: string, limit = 50) {
+    return Order.find({ sessionId }).sort({ createdAt: -1 }).limit(limit).lean();
   }
 
   /**
-   * Get order by session ID
+   * Get the most recent orders (admin)
    */
-  async getOrderBySession(sessionId: string) {
-    return Order.findOne({ sessionId }).lean();
-  }
-
-  /**
-   * Get all orders
-   */
-  async getOrders() {
-    return Order.find().sort({ createdAt: -1 }).lean();
+  async getOrders(limit = 200) {
+    return Order.find().sort({ createdAt: -1 }).limit(limit).lean();
   }
 
   /**
    * Update order status
    */
-  async updateOrderStatus(
-    id: string,
-    orderStatus:
-      | "pending"
-      | "confirmed"
-      | "preparing"
-      | "completed"
-      | "cancelled"
-  ) {
+  async updateOrderStatus(id: string, orderStatus: OrderStatus) {
     return Order.findByIdAndUpdate(
       id,
       { orderStatus },
       {
         new: true,
         runValidators: true,
-      }
+      },
     ).lean();
-  }
-
-  /**
-   * Update confirmation status
-   */
-  async updateConfirmationStatus(
-    id: string,
-    data: {
-      confirmationSent?: boolean;
-      smsSent?: boolean;
-      emailSent?: boolean;
-    }
-  ) {
-    return Order.findByIdAndUpdate(id, data, {
-      new: true,
-    }).lean();
-  }
-
-  /**
-   * Delete order (mainly for testing)
-   */
-  async deleteOrder(id: string) {
-    return Order.findByIdAndDelete(id);
   }
 }

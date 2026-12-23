@@ -1,13 +1,17 @@
 import { Schema, model } from "mongoose";
 
+export const ORDER_STATUSES = [
+  "pending",
+  "confirmed",
+  "preparing",
+  "completed",
+  "cancelled",
+] as const;
+
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
 const selectedModifierSchema = new Schema(
-
   {
-    modifierOptionId: {
-      type: Schema.Types.ObjectId,
-      required: true,
-    },
-
     groupName: {
       type: String,
       required: true,
@@ -26,7 +30,7 @@ const selectedModifierSchema = new Schema(
       min: 0,
     },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const orderItemSchema = new Schema(
@@ -63,7 +67,7 @@ const orderItemSchema = new Schema(
       min: 0,
     },
   },
-  { _id: false }
+  { _id: false },
 );
 
 const orderSchema = new Schema(
@@ -78,7 +82,6 @@ const orderSchema = new Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
 
     customerName: {
@@ -117,12 +120,6 @@ const orderSchema = new Schema(
       min: 0,
     },
 
-    discount: {
-      type: Number,
-      default: 0,
-      min: 0,
-    },
-
     total: {
       type: Number,
       required: true,
@@ -131,43 +128,16 @@ const orderSchema = new Schema(
 
     orderStatus: {
       type: String,
-      enum: [
-        "pending",
-        "confirmed",
-        "preparing",
-        "completed",
-        "cancelled",
-      ],
+      enum: ORDER_STATUSES,
       default: "pending",
       index: true,
-    },
-
-    confirmationSent: {
-      type: Boolean,
-      default: false,
-    },
-
-    smsSent: {
-      type: Boolean,
-      default: false,
-    },
-
-    emailSent: {
-      type: Boolean,
-      default: false,
     },
   },
   {
     timestamps: true,
-  }
+  },
 );
 
+orderSchema.index({ createdAt: -1 });
 
 export const Order = model("Order", orderSchema);
-
-
-orderSchema.index({ sessionId: 1 });
-
-orderSchema.index({ orderStatus: 1 });
-
-orderSchema.index({ createdAt: -1 });

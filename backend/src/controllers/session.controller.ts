@@ -1,49 +1,36 @@
 import type { Request, Response } from "express";
-import asyncHandler from "express-async-handler";
 import { StatusCodes } from "http-status-codes";
 
 import { sessionService } from "../services/index.js";
+import { successResponse } from "../utils/api-response.js";
 
 export class SessionController {
   /**
    * POST /api/v1/sessions
    */
-  createSession = asyncHandler(async (_req: Request, res: Response) => {
+  createSession = async (_req: Request, res: Response) => {
     const session = await sessionService.createSession();
 
-    res.status(StatusCodes.CREATED).json({
-      success: true,
-      message: "Session created successfully",
-      data: session,
-    });
-  });
+    successResponse(res, session, "Session created successfully", StatusCodes.CREATED);
+  };
 
   /**
    * GET /api/v1/sessions/:sessionId
    */
-  getSession = asyncHandler(async (req: Request, res: Response) => {
-    const session = await sessionService.getSession(
-      req.params.sessionId as string
-    );
+  getSession = async (req: Request, res: Response) => {
+    const session = await sessionService.getSession(req.params.sessionId as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Session fetched successfully",
-      data: session,
-    });
-  });
+    successResponse(res, session, "Session fetched successfully");
+  };
 
   /**
    * DELETE /api/v1/sessions/:sessionId
    */
-  deleteSession = asyncHandler(async (req: Request, res: Response) => {
+  deleteSession = async (req: Request, res: Response) => {
     await sessionService.deleteSession(req.params.sessionId as string);
 
-    res.status(StatusCodes.OK).json({
-      success: true,
-      message: "Session deleted successfully",
-    });
-  });
+    successResponse(res, null, "Session deleted successfully");
+  };
 }
 
 export const sessionController = new SessionController();

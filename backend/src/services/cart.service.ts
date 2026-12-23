@@ -1,202 +1,197 @@
 import { StatusCodes } from "http-status-codes";
 import { randomUUID } from "crypto";
 
-import {
-    analyticsService,
-    menuService,
-    sessionService,
-} from "./index.js";
+import { analyticsService, menuService, sessionService } from "./index.js";
 
-import { ApiError } from "../utils/ApiError.js";
+import type {
+  Cart,
+  CartItem,
+  RequestedModifier,
+  SelectedModifier,
+  Session,
+} from "../types/domain.js";
+import { ApiError } from "../utils/api-error.js";
+import { createEmptyCart, recalculateCart, roundMoney } from "../utils/cart.js";
+
+const normalize = (value: unknown) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Order-insensitive identity of a modifier selection, used to merge lines.
+ */
+const modifiersKey = (modifiers: SelectedModifier[]) =>
+  modifiers
+    .map((modifier) => `${normalize(modifier.groupName)}::${normalize(modifier.optionName)}`)
+    .sort()
+    .join("|");
+
+/**
+ * Thrown when a cart line id is not in the cart. Same 404 as any other missing
+ * resource over REST; the voice agent recognises it and tells the model to
+ * re-read the cart instead of retrying with a guessed id.
+ */
+export class CartItemNotFoundError extends ApiError {
+  constructor() {
+    super(StatusCodes.NOT_FOUND, "Cart item not found");
+  }
+}
 
 export class CartService {
-    /**
-     * Get current cart
-     */
-    async getCart(sessionId: string) {
-        const session = await sessionService.getSession(sessionId);
+  /**
+   * Get current cart
+   */
+  async getCart(sessionId: string): Promise<Cart> {
+    const session = await sessionService.getSession(sessionId);
 
-        return session.cart;
+    return session.cart;
+  }
+
+  /**
+   * Add item to cart.
+   *
+   * `quantity` and `selectedModifiers` come straight from untrusted callers
+   * (REST body, LLM tool call), so they are validated here. Prices are never
+   * taken from the caller; modifiers are resolved against the menu.
+   */
+  async addToCart(
+    sessionId: string,
+    menuId: string,
+    quantity: unknown,
+    selectedModifiers?: unknown,
+  ) {
+    const itemQuantity = this.parseQuantity(quantity);
+    const requested = this.parseRequestedModifiers(selectedModifiers);
+
+    const menuItem = await menuService.getMenuById(menuId);
+
+    if (menuItem.available !== true) {
+      throw new ApiError(StatusCodes.CONFLICT, `${menuItem.name} is currently unavailable.`);
     }
 
-    /**
-     * Add item to cart
-     */
-    async addToCart(
-        sessionId: string,
-        menuId: string,
-        quantity: number,
-        selectedModifiers: any[],
-    ) {
-        const session = await sessionService.getSession(sessionId);
+    const modifiers = menuService.resolveSelection(menuItem, requested);
 
-        const menuItem = await menuService.getMenuById(menuId);
+    const unitPrice = menuService.calculateItemPrice(menuItem.basePrice, modifiers);
 
-        menuService.validateRequiredModifiers(
-            menuItem,
-            selectedModifiers,
+    const lineKey = modifiersKey(modifiers);
+    const menuItemId = String(menuItem._id);
+
+    const { cart, result: item } = await this.mutateCart(sessionId, (session): CartItem => {
+      const existingItem = session.cart.items.find(
+        (line) => line.menuId === menuItemId && modifiersKey(line.selectedModifiers) === lineKey,
+      );
+
+      if (existingItem) {
+        existingItem.quantity += itemQuantity;
+        existingItem.totalPrice = roundMoney(unitPrice * existingItem.quantity);
+
+        return existingItem;
+      }
+
+      const newItem: CartItem = {
+        cartItemId: randomUUID(),
+        menuId: menuItemId,
+        itemName: menuItem.name,
+        quantity: itemQuantity,
+        basePrice: menuItem.basePrice,
+        selectedModifiers: modifiers,
+        totalPrice: roundMoney(unitPrice * itemQuantity),
+      };
+
+      session.cart.items.push(newItem);
+
+      return newItem;
+    });
+
+    return { cart, item };
+  }
+
+  /**
+   * Remove a whole line from the cart. Returns the new cart and the removed line.
+   */
+  async removeFromCart(sessionId: string, cartItemId: string) {
+    const { cart, result: item } = await this.mutateCart(sessionId, (session): CartItem => {
+      const index = session.cart.items.findIndex((line) => line.cartItemId === cartItemId);
+
+      if (index < 0) {
+        throw new CartItemNotFoundError();
+      }
+
+      return session.cart.items.splice(index, 1)[0];
+    });
+
+    return { cart, item };
+  }
+
+  /**
+   * Clear cart
+   */
+  async clearCart(sessionId: string) {
+    const { cart } = await this.mutateCart(sessionId, (session) => {
+      session.cart = createEmptyCart();
+    });
+
+    return cart;
+  }
+
+  /**
+   * Applies a change to the cart under the session lock, recalculates the
+   * totals and records the analytics event (fire and forget).
+   */
+  private async mutateCart<T>(
+    sessionId: string,
+    change: (session: Session) => T,
+  ): Promise<{ cart: Cart; result: T }> {
+    const { cart, result } = await sessionService.mutate(sessionId, (session) => {
+      const result = change(session);
+      recalculateCart(session.cart);
+
+      return { cart: session.cart, result };
+    });
+
+    void analyticsService.recordCartUpdate(sessionId);
+
+    console.log("[CART UPDATED]", {
+      sessionId,
+      items: cart.items.length,
+      total: cart.total,
+    });
+
+    return { cart, result };
+  }
+
+  private parseQuantity(value: unknown) {
+    const quantity = Number(value ?? 1);
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Quantity must be a positive whole number.");
+    }
+
+    return quantity;
+  }
+
+  private parseRequestedModifiers(value: unknown): RequestedModifier[] {
+    if (value === undefined || value === null) {
+      return [];
+    }
+
+    if (!Array.isArray(value)) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "selectedModifiers must be an array.");
+    }
+
+    return value.map((modifier) => {
+      // `name` is accepted as an alias of `optionName` on input only.
+      const optionName = modifier?.optionName ?? modifier?.name;
+
+      if (typeof modifier?.groupName !== "string" || typeof optionName !== "string") {
+        throw new ApiError(
+          StatusCodes.BAD_REQUEST,
+          "Each selected modifier needs a groupName and an optionName.",
         );
+      }
 
-        const itemPrice = menuService.calculateItemPrice(
-            menuItem,
-            selectedModifiers,
-        );
-
-        const existingItem = session.cart.items.find((item: any) => {
-            if (item.menuId.toString() !== menuId.toString()) {
-                return false;
-            }
-
-            if (
-                item.selectedModifiers.length !== selectedModifiers.length
-            ) {
-                return false;
-            }
-
-            return item.selectedModifiers.every(
-                (modifier: any, index: number) => {
-                    const selectedModifier = selectedModifiers[index];
-
-                    return (
-                        this.normalize(modifier.groupName) ===
-                        this.normalize(selectedModifier.groupName) &&
-                        this.normalize(modifier.name ?? modifier.optionName) ===
-                        this.normalize(
-                            selectedModifier.name ??
-                            selectedModifier.optionName,
-                        )
-                    );
-                },
-            );
-        });
-
-        if (existingItem) {
-            existingItem.quantity += quantity;
-            existingItem.totalPrice = itemPrice * existingItem.quantity;
-        } else {
-            const cartItem = {
-                cartItemId: randomUUID(),
-                menuId: menuItem._id,
-                itemName: menuItem.name,
-                quantity,
-                basePrice: menuItem.basePrice,
-                selectedModifiers,
-                totalPrice: itemPrice * quantity,
-            };
-
-            session.cart.items.push(cartItem);
-        }
-
-        this.calculateCart(session.cart);
-
-        await sessionService.updateSession(sessionId, {
-            cart: session.cart,
-        });
-
-        await this.recordCartUpdateAnalytics(sessionId);
-
-        console.log("[AI CART UPDATED]", {
-            sessionId,
-            cart: session.cart,
-        });
-
-        return session.cart;
-    }
-
-    /**
-     * Remove item from cart
-     */
-    async removeFromCart(sessionId: string, cartItemId: string) {
-        const session = await sessionService.getSession(sessionId);
-
-        const index = session.cart.items.findIndex(
-            (item: any) => item.cartItemId === cartItemId,
-        );
-
-        if (index < 0 || index >= session.cart.items.length) {
-            throw new ApiError(
-                StatusCodes.BAD_REQUEST,
-                "Invalid cart item index",
-            );
-        }
-
-        session.cart.items.splice(index, 1);
-
-        this.calculateCart(session.cart);
-
-        await sessionService.updateSession(sessionId, {
-            cart: session.cart,
-        });
-
-        await this.recordCartUpdateAnalytics(sessionId);
-
-        console.log("[CART ITEM REMOVED]", {
-            sessionId,
-            cart: session.cart,
-        });
-
-        return session.cart;
-    }
-
-    /**
-     * Clear cart
-     */
-    async clearCart(sessionId: string) {
-        const session = await sessionService.getSession(sessionId);
-
-        session.cart = {
-            items: [],
-            subtotal: 0,
-            tax: 0,
-            total: 0,
-        };
-
-        await sessionService.updateSession(sessionId, {
-            cart: session.cart,
-        });
-
-        await this.recordCartUpdateAnalytics(sessionId);
-
-        console.log("[CART CLEARED]", {
-            sessionId,
-            cart: session.cart,
-        });
-
-        return session.cart;
-    }
-
-    /**
-     * Record analytics without breaking cart flow
-     */
-    private async recordCartUpdateAnalytics(sessionId: string) {
-        try {
-            await analyticsService.recordCartUpdate(sessionId);
-        } catch (error) {
-            console.warn("[ANALYTICS CART ERROR]", {
-                sessionId,
-                error,
-            });
-        }
-    }
-
-    /**
-     * Recalculate totals
-     */
-    private calculateCart(cart: any) {
-        cart.subtotal = cart.items.reduce(
-            (sum: number, item: any) =>
-                sum + Number(item.totalPrice ?? 0),
-            0,
-        );
-
-        cart.tax = Number((cart.subtotal * 0.05).toFixed(2));
-
-        cart.total = Number((cart.subtotal + cart.tax).toFixed(2));
-    }
-
-    private normalize(value: unknown) {
-        return String(value ?? "")
-            .trim()
-            .toLowerCase();
-    }
+      return { groupName: modifier.groupName, optionName };
+    });
+  }
 }

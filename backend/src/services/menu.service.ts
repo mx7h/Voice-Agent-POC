@@ -2,65 +2,104 @@ import { StatusCodes } from "http-status-codes";
 
 import { menuRepository } from "../repositories/index.js";
 
-import { ApiError } from "../utils/ApiError.js";
+import type {
+  MenuItemLike,
+  ModifierGroup,
+  RequestedModifier,
+  SelectedModifier,
+} from "../types/domain.js";
+import { ApiError } from "../utils/api-error.js";
+import { roundMoney } from "../utils/cart.js";
+import { isObjectIdString } from "../utils/object-id.js";
+
+const MENU_CACHE_TTL_MS = 30_000;
+
+const normalize = (value: unknown) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Thrown when required modifier groups have no selection yet. The voice agent
+ * turns it into a "ask the customer" reply, REST turns it into a 400.
+ */
+export class MissingModifiersError extends ApiError {
+  constructor(public readonly missingGroups: ModifierGroup[]) {
+    super(
+      StatusCodes.BAD_REQUEST,
+      `Please select: ${missingGroups.map((group) => group.name).join(", ")}`,
+    );
+  }
+}
 
 export class MenuService {
-  /**
-   * Get complete menu
-   */
-  async getAllMenu() {
-    return menuRepository.getAllMenu();
-  }
+  private availableCache?: { items: unknown[]; expiresAt: number };
 
   /**
    * Get menu item by id
    */
   async getMenuById(id: string) {
+    if (!isObjectIdString(id)) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Invalid menu item id");
+    }
+
     const menu = await menuRepository.getMenuById(id);
 
     if (!menu) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Menu item not found"
-      );
+      throw new ApiError(StatusCodes.NOT_FOUND, "Menu item not found");
     }
 
     return menu;
   }
+
   /**
-   * Find menu item by name
+   * Find an available menu item by (part of) its name.
+   *
+   * An exact name wins. Otherwise the name must identify exactly one item;
+   * several partial matches are reported instead of silently picking one.
    */
   async findMenuByName(name: string) {
-    if (!name.trim()) {
-      throw new ApiError(
-        StatusCodes.BAD_REQUEST,
-        "Menu item name is required"
-      );
+    const query = String(name ?? "").trim();
+
+    if (!query) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Menu item name is required");
     }
 
-    const menu = await menuRepository.findMenuByName(name);
+    const matches = await menuRepository.findMenusByName(query);
 
-    if (!menu) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Menu item not found"
-      );
+    const exact = matches.filter((item) => normalize(item.name) === normalize(query));
+
+    if (exact.length === 1) {
+      return exact[0];
     }
 
-    return menu;
+    if (matches.length === 1) {
+      return matches[0];
+    }
+
+    if (matches.length === 0) {
+      throw new ApiError(StatusCodes.NOT_FOUND, "Menu item not found");
+    }
+
+    throw new ApiError(
+      StatusCodes.CONFLICT,
+      `Several menu items match "${query}": ${matches
+        .map((item) => item.name)
+        .join(", ")}. Ask the customer which one they want.`,
+    );
   }
+
   /**
    * Search menu
    */
   async searchMenu(query: string) {
-    if (!query.trim()) {
-      throw new ApiError(
-        StatusCodes.BAD_REQUEST,
-        "Search query is required"
-      );
+    const text = String(query ?? "").trim();
+
+    if (!text) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Search query is required");
     }
 
-    return menuRepository.searchMenu(query);
+    return menuRepository.searchMenu(text);
   }
 
   /**
@@ -70,80 +109,149 @@ export class MenuService {
     const items = await menuRepository.getMenuByCategory(category);
 
     if (!items.length) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "No menu items found"
-      );
+      throw new ApiError(StatusCodes.NOT_FOUND, "No menu items found");
     }
 
     return items;
   }
 
   /**
-   * Get all available items
+   * Get all available items (cached briefly: the list is read on every
+   * page load and on every `listMenu` tool call, and rarely changes).
    */
   async getAvailableItems() {
-    return menuRepository.getAvailableItems();
-  }
+    const now = Date.now();
 
-  /**
-   * Check whether a menu item exists
-   */
-  async validateMenuItem(id: string) {
-    const exists = await menuRepository.exists(id);
-
-    if (!exists) {
-      throw new ApiError(
-        StatusCodes.NOT_FOUND,
-        "Menu item not found"
-      );
+    if (this.availableCache && this.availableCache.expiresAt > now) {
+      return this.availableCache.items;
     }
 
-    return true;
+    const items = await menuRepository.getAvailableItems();
+
+    this.availableCache = { items, expiresAt: now + MENU_CACHE_TTL_MS };
+
+    return items;
   }
 
   /**
-   * Validate required modifier groups
+   * Effective selection limits of a modifier group.
+   *
+   * - min: at least 1 when the group is required, never below `minSelection`
+   * - max: exactly 1 for single-select groups, `maxSelection` otherwise,
+   *   never below min
    */
-  validateRequiredModifiers(
-    menuItem: any,
-    selectedModifiers: any[]
-  ) {
-    const requiredGroups =
-      menuItem.modifierGroups.filter(
-        (group: any) => group.required
-      );
+  selectionLimits(group: ModifierGroup) {
+    const min = Math.max(group.required ? 1 : 0, Number(group.minSelection ?? 0));
 
-    for (const group of requiredGroups) {
-      const found = selectedModifiers.some(
-        (modifier) =>
-          modifier.groupName === group.name
-      );
+    const declaredMax = group.multiple ? Number(group.maxSelection ?? 1) : 1;
 
-      if (!found) {
+    return { min, max: Math.max(min, declaredMax) };
+  }
+
+  /**
+   * Resolves the customer's modifier choices against the menu item.
+   *
+   * This is the single place where modifier rules live (used by the REST API
+   * and the voice agent): case-insensitive name matching, nested groups,
+   * option availability, min / max limits. Prices always come from the menu
+   * document, never from the caller.
+   *
+   * @throws MissingModifiersError when required groups have no selection
+   * @throws ApiError(400) for unknown options or too many selections
+   */
+  resolveSelection(
+    menuItem: MenuItemLike,
+    requested: RequestedModifier[] = [],
+  ): SelectedModifier[] {
+    const seen = new Set<string>();
+
+    const wanted = requested
+      .map((modifier) => ({
+        modifier,
+        groupKey: normalize(modifier.groupName),
+        optionKey: normalize(modifier.optionName),
+      }))
+      .filter(({ groupKey, optionKey }) => {
+        const key = `${groupKey}::${optionKey}`;
+
+        if (seen.has(key)) return false;
+
+        seen.add(key);
+        return true;
+      });
+
+    const used = new Set<(typeof wanted)[number]>();
+    const resolved: SelectedModifier[] = [];
+    const missingGroups: ModifierGroup[] = [];
+
+    const visit = (groups: ModifierGroup[] = []) => {
+      for (const group of groups) {
+        const groupKey = normalize(group.name);
+        const picks = wanted.filter((entry) => entry.groupKey === groupKey);
+        const { min, max } = this.selectionLimits(group);
+
+        if (picks.length < min) {
+          missingGroups.push(group);
+          continue;
+        }
+
+        if (picks.length > max) {
+          throw new ApiError(
+            StatusCodes.BAD_REQUEST,
+            `Too many options selected for ${group.name}. Maximum allowed is ${max}.`,
+          );
+        }
+
+        for (const pick of picks) {
+          const option = (group.options ?? []).find(
+            (candidate) =>
+              candidate.available !== false && normalize(candidate.name) === pick.optionKey,
+          );
+
+          if (!option) {
+            throw new ApiError(
+              StatusCodes.BAD_REQUEST,
+              `"${pick.modifier.optionName}" is not a valid option for ${group.name}.`,
+            );
+          }
+
+          used.add(pick);
+
+          resolved.push({
+            groupName: String(group.name),
+            optionName: String(option.name),
+            price: Number(option.price ?? 0),
+          });
+
+          visit(option.modifierGroups);
+        }
+      }
+    };
+
+    visit(menuItem.modifierGroups);
+
+    if (missingGroups.length > 0) {
+      throw new MissingModifiersError(missingGroups);
+    }
+
+    for (const entry of wanted) {
+      if (!used.has(entry)) {
         throw new ApiError(
           StatusCodes.BAD_REQUEST,
-          `${group.name} is required`
+          `Modifier group "${entry.modifier.groupName}" with option "${entry.modifier.optionName}" is not available for ${menuItem.name}.`,
         );
       }
     }
 
-    return true;
+    return resolved;
   }
 
   /**
-   * Calculate item price
+   * Price of one unit: base price plus the (menu-sourced) modifier prices.
    */
-  calculateItemPrice(
-    menuItem: any,
-    selectedModifiers: any[]
-  ) {
-    let total = menuItem.basePrice;
-
-    for (const modifier of selectedModifiers) {
-      total += modifier.price;
-    }
-
-    return total;
+  calculateItemPrice(basePrice: number, modifiers: SelectedModifier[]) {
+    return roundMoney(
+      modifiers.reduce((total, modifier) => total + modifier.price, Number(basePrice)),
+    );
   }
 }

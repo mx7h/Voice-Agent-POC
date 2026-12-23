@@ -1,0 +1,14 @@
+# Normalise line endings: LF in the repo and in every working copy, on every OS.
+# (Prettier is configured with endOfLine "lf"; without this, Windows checkouts with
+# core.autocrlf=true get CRLF files and `npm run lint` fails on them.)
+* text=auto eol=lf
+
+# Binary assets: never touch.
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary

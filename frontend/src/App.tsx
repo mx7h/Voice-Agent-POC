@@ -10,12 +10,10 @@ import AnalyticsPage from "./pages/Analytics";
 
 import NotFound from "./pages/NotFound";
 import { useBootstrap } from "./hooks/useBootstrap";
-import { useSocketEvents } from "./socket/events";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 
 export default function App() {
   useBootstrap();
-  // useSocketEvents();
 
   useEffect(() => {
     document.title = "Voice AI Ordering";
@@ -31,7 +29,6 @@ export default function App() {
           <Route path="/orders" element={<OrdersHistoryPage />} />
           <Route path="/order/:id" element={<OrderPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
-          
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

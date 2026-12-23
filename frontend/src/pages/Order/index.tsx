@@ -4,15 +4,19 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { fetchOrder } from "@/redux/slices/orderSlice";
 import OrderDetails from "@/components/order/OrderDetails";
 import Loading from "@/components/common/Loading";
+import EmptyState from "@/components/common/EmptyState";
 
 export default function OrderPage() {
   const { id } = useParams();
   const dispatch = useAppDispatch();
-  const order = useAppSelector((s) => s.order.current);
+  const current = useAppSelector((s) => s.order.current);
+  const error = useAppSelector((s) => s.order.error);
+  const order = current?._id === id ? current : null;
+  const hasOrder = order !== null;
 
   useEffect(() => {
-    if (id && order?._id !== id) dispatch(fetchOrder(id));
-  }, [id, order?._id, dispatch]);
+    if (id && !hasOrder) dispatch(fetchOrder(id));
+  }, [id, hasOrder, dispatch]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 p-4">
@@ -22,7 +26,13 @@ export default function OrderPage() {
           Back to home
         </Link>
       </div>
-      {!order ? <Loading label="Loading order..." /> : <OrderDetails order={order} />}
+      {order ? (
+        <OrderDetails order={order} />
+      ) : error ? (
+        <EmptyState title="Could not load order" description={error} />
+      ) : (
+        <Loading label="Loading order..." />
+      )}
     </div>
   );
 }

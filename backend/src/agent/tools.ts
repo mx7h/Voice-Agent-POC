@@ -1,271 +1,162 @@
 import { llm } from "@livekit/agents";
 import { z } from "zod";
 
-import { AgentFunctions } from "./functions.js";
+import type { RequestedModifier } from "../types/domain.js";
+
+import type { AgentFunctions, AgentToolResult } from "./functions.js";
 
 const selectedModifierSchema = z.object({
-    groupName: z.string().min(1).describe("Modifier group."),
-    name: z.string().min(1).describe("Selected option."),
+  groupName: z.string().min(1).describe("Modifier group."),
+  name: z.string().min(1).describe("Selected option."),
 });
 
-/**
- * Removes repeated nestedRule text while preserving the modifier structure.
- */
-function compactModifierGroups(groups: any[] = []): any[] {
-    return groups.map((group: any) => ({
-        g: group.g,
-        req: group.req,
-        multi: group.multi,
-        min: group.min,
-        max: group.max,
-
-        opts: (group.opts ?? []).map((option: any) => ({
-            n: option.n,
-            p: option.p,
-            mods: compactModifierGroups(option.mods ?? []),
-        })),
-    }));
-}
+const selectedModifiersSchema = z.array(selectedModifierSchema);
 
 /**
- * listMenu/searchMenu only need id, name and price.
+ * LLMs sometimes send the modifier list as a JSON string instead of an array.
+ * Accept both, but never guess: input that cannot be parsed is reported back
+ * so the model resends it, instead of silently dropping the customer's choices.
  */
-function compactMenuItems(items: any[] = []) {
-    return items.map((item: any) => ({
-        id: item.id,
-        n: item.n,
-        price: item.price,
-    }));
+function parseSelectedModifiers(
+  value: unknown,
+): { ok: true; value: RequestedModifier[] } | { ok: false; message: string } {
+  const invalid = {
+    ok: false as const,
+    message:
+      'selectedModifiers must be an array like [{"groupName":"Size","name":"Large"}]. Send [] when there are none.',
+  };
+
+  let candidate = value;
+
+  if (typeof candidate === "string") {
+    if (!candidate.trim()) {
+      return { ok: true, value: [] };
+    }
+
+    try {
+      candidate = JSON.parse(candidate);
+    } catch {
+      return invalid;
+    }
+  }
+
+  const parsed = selectedModifiersSchema.safeParse(candidate);
+
+  if (!parsed.success) {
+    return invalid;
+  }
+
+  return {
+    ok: true,
+    value: parsed.data.map(({ groupName, name }) => ({
+      groupName,
+      optionName: name,
+    })),
+  };
 }
 
 export function createAgentTools(functions: AgentFunctions) {
-    return [
-        llm.tool({
-            name: "listMenu",
+  return [
+    llm.tool({
+      name: "listMenu",
 
-            description: "List available menu items.",
+      description: "List available menu items.",
 
-            parameters: z.object({}),
+      parameters: z.object({}),
 
-            execute: async () => {
-                console.log("[TOOL] listMenu");
+      execute: async (): Promise<AgentToolResult> => functions.listMenu(),
+    }),
 
-                const result = await functions.listMenu();
+    llm.tool({
+      name: "getMenuItem",
 
-                if (!result.success) {
-                    return result;
-                }
+      description: "Get item price and modifiers before addToCart.",
 
-                const data = result.data as any;
+      parameters: z.object({
+        menuId: z.string().min(1).describe("Menu item name, or its id from searchMenu."),
+      }),
 
-                return {
-                    success: true,
-                    items: compactMenuItems(data?.items ?? []),
-                };
-            },
-        }),
+      execute: async ({ menuId }): Promise<AgentToolResult> => functions.getMenuItem(menuId),
+    }),
 
-        llm.tool({
-            name: "getMenuItem",
+    llm.tool({
+      name: "searchMenu",
 
-            description: "Get item price and modifiers before addToCart.",
+      description: "Find menu items by name or keyword.",
 
-            parameters: z.object({
-                menuId: z.string().min(1).describe("Menu item id."),
-            }),
+      parameters: z.object({
+        query: z.string().min(1).describe("Menu search text."),
+      }),
 
-            execute: async ({ menuId }) => {
-                console.log("[TOOL] getMenuItem", { menuId });
+      execute: async ({ query }): Promise<AgentToolResult> => functions.searchMenu(query),
+    }),
 
-                const result = await functions.getMenuItem(menuId);
+    llm.tool({
+      name: "getCart",
 
-                if (!result.success) {
-                    return result;
-                }
+      description: "Get cart items and totals.",
 
-                const item = result.data as any;
+      parameters: z.object({}),
 
-                if (!item) {
-                    return result;
-                }
+      execute: async (): Promise<AgentToolResult> => functions.getCart(),
+    }),
 
-                return {
-                    success: true,
-                    id: item.id,
-                    n: item.n,
-                    price: item.price,
-                    mods: compactModifierGroups(item.mods ?? []),
-                };
-            },
-        }),
+    llm.tool({
+      name: "addToCart",
 
-        llm.tool({
-            name: "searchMenu",
+      description: "Add an item with all required modifiers.",
 
-            description: "Find menu items by name or keyword.",
+      parameters: z.object({
+        menuId: z.string().min(1).describe("Menu item id."),
 
-            parameters: z.object({
-                query: z.string().min(1).describe("Menu search text."),
-            }),
+        quantity: z.union([z.number(), z.string()]).describe("Positive whole number."),
 
-            execute: async ({ query }) => {
-                console.log("[TOOL] searchMenu", { query });
+        selectedModifiers: z
+          .union([selectedModifiersSchema, z.string()])
+          .describe('Array of {"groupName","name"}.'),
+      }),
 
-                const result = await functions.searchMenu(query);
+      execute: async ({ menuId, quantity, selectedModifiers }): Promise<AgentToolResult> => {
+        const modifiers = parseSelectedModifiers(selectedModifiers);
 
-                if (!result.success) {
-                    return result;
-                }
+        if (!modifiers.ok) {
+          return { success: false, message: modifiers.message };
+        }
 
-                const data = result.data as any;
+        return functions.addToCart({
+          menuId,
+          quantity,
+          selectedModifiers: modifiers.value,
+        });
+      },
+    }),
 
-                return {
-                    success: true,
-                    items: compactMenuItems(data?.items ?? []),
-                };
-            },
-        }),
+    llm.tool({
+      name: "removeFromCart",
 
-        llm.tool({
-            name: "getCart",
+      description: "Remove one whole item line from the cart. Call getCart first to get its id.",
 
-            description: "Get cart items and totals.",
+      parameters: z.object({
+        cartItemId: z.string().min(1).describe("Cart line id: the id field from getCart."),
+      }),
 
-            parameters: z.object({}),
+      execute: async ({ cartItemId }): Promise<AgentToolResult> =>
+        functions.removeFromCart({ cartItemId }),
+    }),
 
-            execute: async () => {
-                console.log("[TOOL] getCart");
+    llm.tool({
+      name: "placeOrder",
 
-                const result = await functions.getCart();
+      description: "Place the confirmed order.",
 
-                if (!result.success) {
-                    return result;
-                }
+      parameters: z.object({
+        confirmed: z.boolean().describe("True after final customer confirmation."),
+      }),
 
-                const cart = result.data as any;
-
-                return {
-                    success: true,
-                    items: cart?.items ?? [],
-                    subtotal: Number(cart?.subtotal ?? 0),
-                    tax: Number(cart?.tax ?? 0),
-                    total: Number(cart?.total ?? 0),
-                };
-            },
-        }),
-
-        llm.tool({
-            name: "addToCart",
-
-            description: "Add an item with all required modifiers.",
-
-            parameters: z.object({
-                menuId: z.string().min(1).describe("Menu item id."),
-
-                quantity: z
-                    .union([z.number(), z.string()])
-                    .describe("Positive whole number."),
-
-                selectedModifiers: z
-                    .union([z.array(selectedModifierSchema), z.string()])
-                    .describe('Array of {"groupName","name"}.'),
-            }),
-
-            execute: async ({
-                menuId,
-                quantity,
-                selectedModifiers,
-            }) => {
-                console.log("[TOOL] addToCart raw", {
-                    menuId,
-                    quantity,
-                    selectedModifiers,
-                });
-
-                const normalizedQuantity = Number(quantity);
-
-                let normalizedModifiers: {
-                    groupName: string;
-                    name: string;
-                }[] = [];
-
-                if (Array.isArray(selectedModifiers)) {
-                    normalizedModifiers = selectedModifiers;
-                } else {
-                    try {
-                        const parsed = JSON.parse(selectedModifiers);
-
-                        normalizedModifiers = Array.isArray(parsed)
-                            ? parsed
-                            : [];
-                    } catch {
-                        normalizedModifiers = [];
-                    }
-                }
-
-                console.log("[TOOL] addToCart normalized", {
-                    menuId,
-                    quantity: normalizedQuantity,
-                    selectedModifiers: normalizedModifiers,
-                });
-
-                const result = await functions.addToCart({
-                    menuId,
-                    quantity: normalizedQuantity,
-                    selectedModifiers: normalizedModifiers,
-                });
-
-                /*
-                 * Preserve detailed failure data because it may contain
-                 * missingModifierGroups needed by the model.
-                 */
-                if (!result.success) {
-                    return result;
-                }
-
-                const data = result.data as any;
-
-                return {
-                    success: true,
-                    message: result.message,
-                    total: Number(data?.total ?? 0),
-                };
-            },
-        }),
-
-        llm.tool({
-            name: "placeOrder",
-
-            description: "Place the confirmed order.",
-
-            parameters: z.object({
-                confirmed: z
-                    .boolean()
-                    .describe("True after final customer confirmation."),
-            }),
-
-            execute: async ({ confirmed }) => {
-                console.log("[TOOL] placeOrder", { confirmed });
-
-                const result = await functions.placeOrder({
-                    confirmed,
-                });
-
-                if (!result.success) {
-                    return result;
-                }
-
-                const data = result.data as any;
-
-                return {
-                    success: true,
-                    message: result.message,
-                    orderNumber: data?.orderNumber,
-                    total: Number(data?.total ?? 0),
-                };
-            },
-        }),
-    ];
+      execute: async ({ confirmed }): Promise<AgentToolResult> =>
+        functions.placeOrder({ confirmed }),
+    }),
+  ];
 }
 
 export type AgentTools = ReturnType<typeof createAgentTools>;

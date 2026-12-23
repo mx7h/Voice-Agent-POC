@@ -1,12 +1,18 @@
 import { useState, useMemo } from "react";
 import { Plus } from "lucide-react";
 import toast from "react-hot-toast";
-import type { MenuItem, ModifierGroup, ModifierOption, SelectedModifier } from "@/types";
-import { formatCurrency } from "@/utils/format";
-import { useAppDispatch, useAppSelector } from "@/redux/hooks";
-import { sessionApi } from "@/api/session.api";
-import { setSessionCreating, setSessionError, setSessionId } from "@/redux/slices/sessionSlice";
+import type {
+  MenuItem,
+  ModifierGroup,
+  ModifierOption,
+  ModifierSelection,
+  SelectedModifier,
+} from "@/types";
+import { formatCurrency } from "@/lib/format";
+import { useAppDispatch } from "@/redux/hooks";
+import { ensureSession } from "@/redux/slices/sessionSlice";
 import { addToCart } from "@/redux/slices/cartSlice";
+import { getErrorMessage, isSessionNotFound } from "@/lib/errors";
 import {
   Dialog,
   DialogContent,
@@ -15,23 +21,31 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 
-// Generate a random 24-char hex string that passes Mongoose ObjectId validation
-const generateObjectId = () => {
-  return Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-};
+const selectionLimits = (group: ModifierGroup) => ({
+  min: Math.max(group.required ? 1 : 0, Number(group.minSelection ?? 0)),
+  max: group.maxSelection ?? (group.multiple ? Infinity : 1),
+});
+
+const isSameOption = (a: ModifierSelection, b: ModifierSelection) =>
+  a.groupName === b.groupName && a.optionName === b.optionName;
+
+// The option itself plus every option nested in its sub-groups, as (groupName, optionName) pairs.
+const withNestedOptions = (groupName: string, option: ModifierOption): ModifierSelection[] => [
+  { groupName, optionName: option.name },
+  ...(option.modifierGroups ?? []).flatMap((subGroup) =>
+    subGroup.options.flatMap((subOption) => withNestedOptions(subGroup.name, subOption)),
+  ),
+];
 
 interface ModifierGroupProps {
   group: ModifierGroup;
   selections: SelectedModifier[];
   onToggle: (option: ModifierOption, group: ModifierGroup, checked: boolean) => void;
-  // Submodifier props
-  subSelections: SelectedModifier[];
 }
 
-function ModifierGroupSelector({ group, selections, onToggle, subSelections }: ModifierGroupProps) {
+function ModifierGroupSelector({ group, selections, onToggle }: ModifierGroupProps) {
   const selectedOptions = selections.filter((s) => s.groupName === group.name);
-  const minSel = group.minSelection ?? (group.required ? 1 : 0);
-  const maxSel = group.maxSelection ?? (group.multiple ? Infinity : 1);
+  const { min: minSel, max: maxSel } = selectionLimits(group);
   const isMultiple = group.multiple || maxSel > 1;
 
   return (
@@ -55,7 +69,6 @@ function ModifierGroupSelector({ group, selections, onToggle, subSelections }: M
           const isDisabled = !isSelected && reachedMax;
 
           const handleToggle = (checked: boolean) => {
-            const maxSel = group.maxSelection ?? (group.multiple ? Infinity : 1);
             const isSingleSelect = !group.multiple && maxSel === 1;
 
             // For radio/single-select groups, selecting one option should replace the previous one
@@ -116,7 +129,6 @@ function ModifierGroupSelector({ group, selections, onToggle, subSelections }: M
                       group={subGroup}
                       selections={selections}
                       onToggle={onToggle}
-                      subSelections={subSelections}
                     />
                   ))}
                 </div>
@@ -131,7 +143,6 @@ function ModifierGroupSelector({ group, selections, onToggle, subSelections }: M
 
 export default function MenuItemCard({ item }: { item: MenuItem }) {
   const dispatch = useAppDispatch();
-  const sessionId = useAppSelector((s) => s.session.sessionId);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selections, setSelections] = useState<SelectedModifier[]>([]);
   const disabled = item.available === false;
@@ -140,9 +151,7 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
 
   const handleToggleOption = (option: ModifierOption, group: ModifierGroup, checked: boolean) => {
     if (checked) {
-      // Add the selection
       const newSelection: SelectedModifier = {
-        modifierOptionId: generateObjectId(),
         groupName: group.name,
         optionName: option.name,
         price: option.price,
@@ -150,20 +159,8 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
       setSelections((prev) => [...prev, newSelection]);
     } else {
       // Deselecting option: remove it AND any nested selections within its submodifier groups
-      const collectOptionNamesToDeselect = (opt: ModifierOption): string[] => {
-        let names = [opt.name];
-        if (opt.modifierGroups) {
-          for (const subG of opt.modifierGroups) {
-            for (const subO of subG.options) {
-              names = [...names, ...collectOptionNamesToDeselect(subO)];
-            }
-          }
-        }
-        return names;
-      };
-
-      const namesToDeselect = collectOptionNamesToDeselect(option);
-      setSelections((prev) => prev.filter((s) => !namesToDeselect.includes(s.optionName)));
+      const toDeselect = withNestedOptions(group.name, option);
+      setSelections((prev) => prev.filter((s) => !toDeselect.some((d) => isSameOption(d, s))));
     }
   };
 
@@ -195,9 +192,8 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
   const isValid = useMemo(() => {
     return visibleGroups.every((group) => {
       const selectedCount = selections.filter((s) => s.groupName === group.name).length;
-      const minSel = group.minSelection ?? (group.required ? 1 : 0);
-      const maxSel = group.maxSelection ?? (group.multiple ? Infinity : 1);
-      return selectedCount >= minSel && selectedCount <= maxSel;
+      const { min, max } = selectionLimits(group);
+      return selectedCount >= min && selectedCount <= max;
     });
   }, [visibleGroups, selections]);
 
@@ -206,50 +202,35 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
     return item.basePrice + modifiersTotal;
   }, [item.basePrice, selections]);
 
-  const getOrCreateSessionId = async () => {
-    if (sessionId) return sessionId;
-
-    try {
-      dispatch(setSessionCreating());
-
-      const response = await sessionApi.create();
-
-      const newSessionId = response.sessionId;
-
-      if (!newSessionId) {
-        throw new Error("Session response missing sessionId");
-      }
-
-      dispatch(setSessionId(String(newSessionId)));
-
-      return String(newSessionId);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to create session";
-
-      dispatch(setSessionError(message));
-
-      throw new Error(message);
-    }
+  // The backend prices the item from the menu, so only the chosen option names are sent.
+  const addToSession = async () => {
+    const sessionId = await dispatch(ensureSession()).unwrap();
+    await dispatch(
+      addToCart({
+        sessionId,
+        menuId: item._id,
+        quantity: 1,
+        selectedModifiers: selections.map(({ groupName, optionName }) => ({
+          groupName,
+          optionName,
+        })),
+      }),
+    ).unwrap();
   };
 
   const onAdd = async () => {
     try {
-      const activeSessionId = await getOrCreateSessionId();
-
-      await dispatch(
-        addToCart({
-          sessionId: activeSessionId,
-          menuId: item._id,
-          quantity: 1,
-          selectedModifiers: selections,
-        }),
-      ).unwrap();
+      await addToSession().catch((e) => {
+        if (!isSessionNotFound(e)) throw e;
+        // The stored session expired and the store has already dropped it: start a new one, retry once.
+        return addToSession();
+      });
 
       toast.success(`${item.name} added`);
       setDialogOpen(false);
       setSelections([]);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to add");
+      toast.error(getErrorMessage(e, "Failed to add"));
     }
   };
 
@@ -301,7 +282,6 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
                   group={group}
                   selections={selections}
                   onToggle={handleToggleOption}
-                  subSelections={selections}
                 />
               ))}
             </div>
