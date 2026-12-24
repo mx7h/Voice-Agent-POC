@@ -4,6 +4,7 @@ import { useAppSelector } from "@/redux/hooks";
 import VoiceCallButton from "./VoiceCallButton";
 import { formatTime } from "@/lib/format";
 import EmptyState from "../common/EmptyState";
+import StatusBadge from "../common/StatusBadge";
 
 function getRoleLabel(role: string) {
   if (role === "user") return "You";
@@ -22,28 +23,39 @@ export default function TranscriptPanel() {
 
     element.scrollTo({
       top: element.scrollHeight,
-      behavior: "smooth",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
   }, [entries.length]);
 
   return (
-    <div className="flex h-full min-h-[560px] flex-col rounded-lg border border-border bg-card">
+    <div className="flex h-full flex-col rounded-lg border border-border bg-card">
       <div className="flex items-center justify-between border-b border-border p-4">
         <div>
-          <h3 className="font-semibold">Voice Assistant</h3>
+          <h2 className="font-semibold">Voice Assistant</h2>
 
-          <p className="text-xs text-muted-foreground">Live conversation transcript</p>
+          <p className="text-sm text-muted-foreground">Live conversation transcript</p>
         </div>
 
-        <span className="rounded-full bg-muted px-2.5 py-1 text-xs capitalize text-muted-foreground">
+        <StatusBadge
+          tone={status === "idle" ? "neutral" : status === "listening" ? "success" : "warning"}
+        >
           {status}
-        </span>
+        </StatusBadge>
       </div>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-4">
+      <div
+        ref={scrollRef}
+        role="log"
+        aria-label="Conversation"
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto p-4"
+      >
         {entries.length === 0 ? (
           <div className="flex h-full items-center justify-center">
-            <EmptyState title="No conversation yet" description="Tap the mic to start talking." />
+            <EmptyState
+              title="No conversation yet"
+              description="Tap the mic, then say something like “Add two garlic naan”."
+            />
           </div>
         ) : (
           <div className="space-y-4">
@@ -68,7 +80,7 @@ export default function TranscriptPanel() {
                       {entry.text}
                     </div>
 
-                    <span className="mt-1 text-[10px] text-muted-foreground">
+                    <span className="mt-1 text-xs text-muted-foreground">
                       {getRoleLabel(entry.role)} · {formatTime(entry.timestamp)}
                     </span>
                   </div>

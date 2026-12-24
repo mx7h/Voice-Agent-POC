@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { setCategory } from "@/redux/slices/menuSlice";
+import { Button } from "@/components/ui/button";
 
 export default function MenuCategories() {
   const dispatch = useAppDispatch();
@@ -13,28 +14,21 @@ export default function MenuCategories() {
     return Array.from(set);
   }, [items]);
 
+  if (categories.length === 0) return null;
+
   return (
-    <div className="flex flex-wrap gap-2">
-      <button
-        onClick={() => dispatch(setCategory(null))}
-        className={`rounded-full border px-3 py-1 text-xs ${
-          !selected ? "border-primary bg-primary text-primary-foreground" : "border-border"
-        }`}
-      >
-        All
-      </button>
-      {categories.map((c) => (
-        <button
-          key={c}
-          onClick={() => dispatch(setCategory(c))}
-          className={`rounded-full border px-3 py-1 text-xs ${
-            selected === c
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-border hover:bg-accent"
-          }`}
+    <div role="group" aria-label="Filter by category" className="flex flex-wrap gap-2">
+      {[null, ...categories].map((category) => (
+        <Button
+          key={category ?? "all"}
+          size="sm"
+          variant={selected === category ? "default" : "outline"}
+          aria-pressed={selected === category}
+          className="rounded-full text-sm"
+          onClick={() => dispatch(setCategory(category))}
         >
-          {c}
-        </button>
+          {category ?? "All"}
+        </Button>
       ))}
     </div>
   );

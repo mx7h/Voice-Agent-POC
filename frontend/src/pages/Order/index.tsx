@@ -4,7 +4,7 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { fetchOrder } from "@/redux/slices/orderSlice";
 import OrderDetails from "@/components/order/OrderDetails";
 import Loading from "@/components/common/Loading";
-import EmptyState from "@/components/common/EmptyState";
+import ErrorState from "@/components/common/ErrorState";
 
 export default function OrderPage() {
   const { id } = useParams();
@@ -22,14 +22,21 @@ export default function OrderPage() {
     <div className="mx-auto max-w-2xl space-y-4 p-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Order</h1>
-        <Link to="/" className="text-sm text-muted-foreground hover:underline">
+        <Link
+          to="/"
+          className="inline-flex min-h-11 items-center text-sm text-muted-foreground hover:underline"
+        >
           Back to home
         </Link>
       </div>
       {order ? (
         <OrderDetails order={order} />
       ) : error ? (
-        <EmptyState title="Could not load order" description={error} />
+        <ErrorState
+          title="Could not load order"
+          description={error}
+          onRetry={() => id && void dispatch(fetchOrder(id))}
+        />
       ) : (
         <Loading label="Loading order..." />
       )}
