@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { fetchOrder } from "@/redux/slices/orderSlice";
+import LoginLoading from "@/components/auth/LoginLoading";
 import OrderDetails from "@/components/order/OrderDetails";
 import Loading from "@/components/common/Loading";
 import ErrorState from "@/components/common/ErrorState";
@@ -39,6 +40,8 @@ export default function OrderPage() {
           description={error}
           onRetry={() => id && void dispatch(fetchOrder(id))}
         />
+      ) : !isReady ? (
+        <LoginLoading />
       ) : (
         <Loading label="Loading order..." />
       )}

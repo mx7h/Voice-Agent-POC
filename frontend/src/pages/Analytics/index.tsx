@@ -1,5 +1,5 @@
 import AnalyticsPanel from "@/components/analytics/AnalyticsPanel";
-import Loading from "@/components/common/Loading";
+import LoginLoading from "@/components/auth/LoginLoading";
 import { useAppSelector } from "@/redux/hooks";
 
 export default function AnalyticsPage() {
@@ -15,7 +15,7 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Signing in or out changes what may be shown, so the panel starts again. */}
-      {isReady ? <AnalyticsPanel key={user?.id} /> : <Loading />}
+      {isReady ? <AnalyticsPanel key={user?.id} /> : <LoginLoading />}
     </div>
   );
 }

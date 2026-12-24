@@ -12,7 +12,7 @@ import { formatCurrency } from "@/lib/format";
 import { useAppDispatch } from "@/redux/hooks";
 import { withSession } from "@/redux/slices/sessionSlice";
 import { addToCart } from "@/redux/slices/cartSlice";
-import { getErrorMessage } from "@/lib/errors";
+import { toastError } from "@/lib/toast-error";
 import {
   Dialog,
   DialogContent,
@@ -242,7 +242,7 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
       setDialogOpen(false);
       setSelections([]);
     } catch (e) {
-      toast.error(getErrorMessage(e, "Failed to add"));
+      toastError(e, "Failed to add");
     } finally {
       setAdding(false);
     }

@@ -1,4 +1,4 @@
-import { api } from "./axios";
+import { api, ME_PATH } from "./axios";
 import type { User } from "@/types";
 
 const signIn = async (path: string, body: unknown): Promise<User> => {
@@ -9,9 +9,7 @@ const signIn = async (path: string, body: unknown): Promise<User> => {
 export const authApi = {
   // `user` is null for guests; `googleClientId` is null when Google sign-in is not set up.
   me: async (): Promise<{ user: User | null; googleClientId: string | null }> => {
-    const { data } = await api.get<{ user: User | null; googleClientId: string | null }>(
-      "/auth/me",
-    );
+    const { data } = await api.get<{ user: User | null; googleClientId: string | null }>(ME_PATH);
     return data;
   },
 

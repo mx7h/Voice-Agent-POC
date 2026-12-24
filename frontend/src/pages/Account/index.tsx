@@ -1,6 +1,6 @@
 import ChangePasswordForm from "@/components/auth/ChangePasswordForm";
+import LoginLoading from "@/components/auth/LoginLoading";
 import EmptyState from "@/components/common/EmptyState";
-import Loading from "@/components/common/Loading";
 import { Button } from "@/components/ui/button";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { openSignIn } from "@/redux/slices/authSlice";
@@ -13,7 +13,7 @@ export default function AccountPage() {
     <div className="mx-auto max-w-2xl space-y-4 p-4">
       <h1 className="text-2xl font-semibold">Account</h1>
       {!isReady ? (
-        <Loading />
+        <LoginLoading />
       ) : !user ? (
         <EmptyState
           title="You are not signed in"

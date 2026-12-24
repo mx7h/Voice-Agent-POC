@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { X } from "lucide-react";
-import toast from "react-hot-toast";
 import type { CartItem } from "@/types";
 import { formatCurrency } from "@/lib/format";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { removeFromCart } from "@/redux/slices/cartSlice";
-import { getErrorMessage } from "@/lib/errors";
+import { toastError } from "@/lib/toast-error";
 import { Button } from "@/components/ui/button";
 
 export default function CartItemRow({ item }: { item: CartItem }) {
@@ -20,7 +19,7 @@ export default function CartItemRow({ item }: { item: CartItem }) {
     try {
       await dispatch(removeFromCart({ sessionId, cartItemId: item.cartItemId })).unwrap();
     } catch (e) {
-      toast.error(getErrorMessage(e, "Remove failed"));
+      toastError(e, "Remove failed");
     } finally {
       setRemoving(false);
     }

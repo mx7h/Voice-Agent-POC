@@ -1,5 +1,6 @@
 import { configureStore } from "@reduxjs/toolkit";
-import authReducer from "./slices/authSlice";
+import { setLoginCheck } from "@/api/axios";
+import authReducer, { checkLogin } from "./slices/authSlice";
 import sessionReducer from "./slices/sessionSlice";
 import restaurantReducer from "./slices/restaurantSlice";
 import menuReducer from "./slices/menuSlice";
@@ -19,6 +20,8 @@ export const store = configureStore({
   },
   middleware: (getDefault) => getDefault({ serializableCheck: false }),
 });
+
+setLoginCheck(() => store.dispatch(checkLogin()));
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

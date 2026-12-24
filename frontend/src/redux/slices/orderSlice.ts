@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { orderApi } from "@/api/order.api";
+import { isNotFound } from "@/lib/errors";
 import { orderStore } from "@/lib/storage";
 import type { Order } from "@/types";
 import { signedOut, type AuthState } from "./authSlice";
@@ -9,9 +10,17 @@ interface OrderState {
   list: Order[];
   loading: boolean;
   error: string | null;
+  // The answer to an earlier request can arrive last, even after signing out: it no longer counts.
+  latestListRequest: string | null;
 }
 
-const initialState: OrderState = { current: null, list: [], loading: false, error: null };
+const initialState: OrderState = {
+  current: null,
+  list: [],
+  loading: false,
+  error: null,
+  latestListRequest: null,
+};
 
 export const placeOrder = createAsyncThunk("order/place", async (sessionId: string) =>
   orderApi.place(sessionId),
@@ -31,8 +40,15 @@ export const fetchOrders = createAsyncThunk("order/list", async (_: void, { getS
 
 export const fetchOrder = createAsyncThunk("order/get", async (id: string, { getState }) => {
   const sessionId = orderStore.all()[id];
-  if (sessionId) return orderApi.get(id, sessionId);
-  if (isSignedIn(getState())) return orderApi.getMine(id);
+  const isGuest = !isSignedIn(getState());
+
+  try {
+    if (sessionId) return await orderApi.get(id, sessionId);
+    if (!isGuest) return await orderApi.getMine(id);
+  } catch (error) {
+    // It may have been placed in this browser by somebody who was signed in.
+    if (!isGuest || !isNotFound(error)) throw error;
+  }
   throw new Error("Sign in to see this order, or open it in the browser it was placed from.");
 });
 
@@ -55,15 +71,18 @@ const slice = createSlice({
       s.loading = false;
       s.error = a.error.message ?? "Failed to place order";
     });
-    b.addCase(fetchOrders.pending, (s) => {
+    b.addCase(fetchOrders.pending, (s, a) => {
       s.loading = true;
       s.error = null;
+      s.latestListRequest = a.meta.requestId;
     });
     b.addCase(fetchOrders.fulfilled, (s, a) => {
+      if (a.meta.requestId !== s.latestListRequest) return;
       s.loading = false;
       s.list = a.payload;
     });
     b.addCase(fetchOrders.rejected, (s, a) => {
+      if (a.meta.requestId !== s.latestListRequest) return;
       s.loading = false;
       s.error = a.error.message ?? "Failed to load orders";
     });

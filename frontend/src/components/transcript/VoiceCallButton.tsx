@@ -11,8 +11,8 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { setSessionError, withSession } from "@/redux/slices/sessionSlice";
 import { fetchCart } from "@/redux/slices/cartSlice";
 import { appendEntry, clearTranscript, setStatus } from "@/redux/slices/transcriptSlice";
-import { fetchMe, openSignIn } from "@/redux/slices/authSlice";
-import { getErrorMessage, isSignInRequired } from "@/lib/errors";
+import { openSignIn } from "@/redux/slices/authSlice";
+import { getErrorMessage, isLoginEnded } from "@/lib/errors";
 import GuestDetailsDialog from "../order/GuestDetailsDialog";
 
 import type { LocalAudioTrack, RemoteTrack } from "livekit-client";
@@ -55,7 +55,9 @@ export default function VoiceCallButton() {
   const status = useAppSelector((s) => s.transcript.status);
 
   const isOpen = useAppSelector((s) => s.restaurant.current?.isOpen ?? false);
-  const isGuest = useAppSelector((s) => s.auth.isReady && s.auth.user === null);
+  // Whether the visitor is a guest is not known until then.
+  const isReady = useAppSelector((s) => s.auth.isReady);
+  const isGuest = useAppSelector((s) => s.auth.user === null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const connecting = status === "connecting";
@@ -365,12 +367,8 @@ export default function VoiceCallButton() {
 
       await cleanupLiveKit("failed");
 
-      // The sign-in has ended since the page was opened.
-      if (isSignInRequired(error)) {
-        void dispatch(fetchMe());
-        dispatch(openSignIn(SIGN_IN_REASON));
-        return;
-      }
+      // The sign-in dialog says so.
+      if (isLoginEnded(error)) return;
 
       const message = getErrorMessage(error, "Microphone or connection access denied");
 
@@ -418,6 +416,10 @@ export default function VoiceCallButton() {
       return "The restaurant is closed right now";
     }
 
+    if (!isReady) {
+      return "Loading...";
+    }
+
     if (isGuest) {
       return SIGN_IN_REASON;
     }
@@ -430,7 +432,7 @@ export default function VoiceCallButton() {
       <button
         type="button"
         onClick={recording ? stop : start}
-        disabled={connecting || (!recording && !isOpen)}
+        disabled={connecting || (!recording && (!isOpen || !isReady))}
         className={`inline-flex h-16 w-16 items-center justify-center rounded-full transition ${
           recording
             ? "bg-destructive text-destructive-foreground motion-safe:animate-pulse"

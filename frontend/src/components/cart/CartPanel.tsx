@@ -1,11 +1,10 @@
-import toast from "react-hot-toast";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { clearCart } from "@/redux/slices/cartSlice";
 import CartItemRow from "./CartItemRow";
 import PlaceOrderButton from "./PlaceOrderButton";
 import EmptyState from "../common/EmptyState";
 import { formatCurrency } from "@/lib/format";
-import { getErrorMessage } from "@/lib/errors";
+import { toastError } from "@/lib/toast-error";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -30,7 +29,7 @@ export default function CartPanel() {
     try {
       await dispatch(clearCart(sessionId)).unwrap();
     } catch (e) {
-      toast.error(getErrorMessage(e, "Clear failed"));
+      toastError(e, "Clear failed");
     }
   };
 

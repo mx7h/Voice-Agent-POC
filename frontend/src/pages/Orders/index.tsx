@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { openSignIn } from "@/redux/slices/authSlice";
 import { fetchOrders } from "@/redux/slices/orderSlice";
+import LoginLoading from "@/components/auth/LoginLoading";
 import Loading from "@/components/common/Loading";
 import EmptyState from "@/components/common/EmptyState";
 import ErrorState from "@/components/common/ErrorState";
@@ -25,11 +26,18 @@ export default function OrdersHistoryPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Your orders</h1>
-          <p className="text-sm text-muted-foreground">
-            {user ? "Orders of your account, on every device" : "Orders placed from this browser"}
+          <p className="min-h-5 text-sm text-muted-foreground">
+            {isReady &&
+              (user
+                ? "Orders of your account, on every device"
+                : "Orders placed from this browser")}
           </p>
         </div>
-        <Button variant="outline" onClick={() => void dispatch(fetchOrders())} disabled={loading}>
+        <Button
+          variant="outline"
+          onClick={() => void dispatch(fetchOrders())}
+          disabled={!isReady || loading}
+        >
           Refresh
         </Button>
       </div>
@@ -47,7 +55,7 @@ export default function OrdersHistoryPage() {
         </p>
       )}
 
-      {(loading || !isReady) && <Loading />}
+      {!isReady ? <LoginLoading /> : loading && <Loading />}
       {error && !loading && (
         <ErrorState
           title="Could not load orders"
