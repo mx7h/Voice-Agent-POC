@@ -1,5 +1,6 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { TranscriptEntry } from "@/types";
+import { signedOut } from "./authSlice";
 import { openRestaurant } from "./restaurantSlice";
 
 interface TranscriptState {
@@ -26,6 +27,9 @@ const slice = createSlice({
   },
   extraReducers: (b) => {
     b.addCase(openRestaurant.pending, (state) => {
+      state.entries = [];
+    });
+    b.addCase(signedOut, (state) => {
       state.entries = [];
     });
   },

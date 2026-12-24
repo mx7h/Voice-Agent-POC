@@ -42,6 +42,8 @@ export interface Session {
   sessionId: string;
   /** The restaurant this session orders from. Fixed for the whole session. */
   restaurantId: string;
+  /** The account it belongs to. Missing for guests. */
+  userId?: string;
   /** Null until the guest fills in the details form. */
   customer: Customer | null;
   cart: Cart;

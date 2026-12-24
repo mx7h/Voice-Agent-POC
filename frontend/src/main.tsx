@@ -5,7 +5,10 @@ import { Provider } from "react-redux";
 import { Toaster } from "react-hot-toast";
 import App from "./App";
 import { store } from "./redux/store";
+import { fetchMe } from "./redux/slices/authSlice";
 import "./styles.css";
+
+void store.dispatch(fetchMe());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

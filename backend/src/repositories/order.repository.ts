@@ -23,6 +23,23 @@ export class OrderRepository {
   }
 
   /**
+   * Get the most recent orders of one account
+   */
+  async getOrdersByUser(userId: string, limit = 50) {
+    return Order.find({ userId }).sort({ createdAt: -1 }).limit(limit).lean();
+  }
+
+  /**
+   * Gives the guest orders of some sessions to an account
+   */
+  async assignGuestOrders(sessionIds: string[], userId: string) {
+    await Order.updateMany(
+      { sessionId: { $in: sessionIds }, userId: { $exists: false } },
+      { $set: { userId } },
+    );
+  }
+
+  /**
    * Get the most recent orders (admin)
    */
   async getOrders(limit = 200) {

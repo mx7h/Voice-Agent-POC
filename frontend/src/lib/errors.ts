@@ -1,3 +1,22 @@
+interface ApiErrorInfo {
+  status?: number;
+  code?: string;
+  details?: unknown;
+}
+
+export class ApiError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  readonly details?: unknown;
+
+  constructor(message: string, { status, code, details }: ApiErrorInfo = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 // Backend message for an unknown or expired session (HTTP 404).
 const SESSION_NOT_FOUND = "Session not found";
 
@@ -11,5 +30,14 @@ const messageOf = (error: unknown): string | undefined =>
 export const getErrorMessage = (error: unknown, fallback: string) => messageOf(error) || fallback;
 
 export const isAdminKeyRequired = (error: unknown) => messageOf(error) === "Admin key required";
+
+export const isSignInRequired = (error: unknown) =>
+  error instanceof ApiError && error.status === 401;
+
+// Google sign-in for an address that already has an account with a password.
+export const passwordRequired = (error: unknown) =>
+  error instanceof ApiError && error.code === "password_required"
+    ? (error.details as { canStartFresh: boolean })
+    : null;
 
 export const isSessionNotFound = (error: unknown) => messageOf(error) === SESSION_NOT_FOUND;

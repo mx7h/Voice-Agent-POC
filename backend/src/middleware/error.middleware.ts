@@ -18,6 +18,7 @@ export const errorMiddleware = (err: Error, _req: Request, res: Response, _next:
     return res.status(err.statusCode).json({
       success: false,
       message: err.message,
+      ...(err.code ? { code: err.code, details: err.details } : {}),
     });
   }
 

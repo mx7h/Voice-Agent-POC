@@ -14,6 +14,17 @@ export interface Restaurant {
   isOpen: boolean;
 }
 
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  picture: string | null;
+  // How this visitor signed in this time.
+  method: "google" | "password";
+  isAdmin: boolean;
+}
+
 export interface ModifierOption {
   name: string;
   price: number;

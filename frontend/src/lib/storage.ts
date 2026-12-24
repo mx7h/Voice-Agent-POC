@@ -41,6 +41,8 @@ export const orderStore = {
   all: () => read<Record<string, string>>(ORDERS_KEY, {}),
   add: (orderId: string, sessionId: string) =>
     write(ORDERS_KEY, { ...read(ORDERS_KEY, {}), [orderId]: sessionId }),
+  // Each one costs a request, so only the latest count.
+  recentSessionIds: () => [...new Set(Object.values(orderStore.all()))].slice(-20),
 };
 
 export const guestStore = {
@@ -64,4 +66,15 @@ export const adminKeyStore = {
       // Asked for again on the next load.
     }
   },
+};
+
+// For signing out: the next person at this browser must not find the carts, orders, name and phone
+// number of the last one.
+export const forgetVisitor = () => {
+  try {
+    [SESSIONS_KEY, ORDERS_KEY, GUEST_KEY].forEach((key) => localStorage.removeItem(key));
+    sessionStorage.removeItem(ADMIN_KEY);
+  } catch {
+    // Storage is blocked, so nothing was remembered either.
+  }
 };

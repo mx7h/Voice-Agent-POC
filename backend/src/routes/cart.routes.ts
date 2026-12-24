@@ -2,9 +2,12 @@ import { Router } from "express";
 
 import { cartController } from "../controllers/cart.controller.js";
 import { limitPerVisitor } from "../middleware/rate-limit.middleware.js";
+import { requireSessionAccess } from "../middleware/session.middleware.js";
 import { MINUTE } from "../utils/request-limit.js";
 
 const router = Router();
+
+router.use("/:sessionId", requireSessionAccess);
 
 const limitChanges = limitPerVisitor({ name: "cart", limit: 60, windowSeconds: MINUTE });
 

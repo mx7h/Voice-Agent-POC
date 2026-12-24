@@ -10,6 +10,7 @@ import { isSessionNotFound } from "@/lib/errors";
 import { sessionStore } from "@/lib/storage";
 import type { Restaurant } from "@/types";
 import type { AppDispatch } from "../store";
+import { signedOut } from "./authSlice";
 import { openRestaurant } from "./restaurantSlice";
 
 interface SessionState {
@@ -55,6 +56,7 @@ const slice = createSlice({
   },
   extraReducers: (b) => {
     b.addCase(openRestaurant.pending, () => initialState);
+    b.addCase(signedOut, () => initialState);
     b.addCase(openRestaurant.fulfilled, (s, a) => {
       s.sessionId = a.payload.sessionId;
       s.status = a.payload.sessionId ? "ready" : "idle";

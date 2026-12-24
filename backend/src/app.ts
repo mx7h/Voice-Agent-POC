@@ -1,8 +1,12 @@
 import express from "express";
 import cors from "cors";
 import { errorMiddleware } from "./middleware/error.middleware.js";
+import { loadLogin } from "./middleware/login.middleware.js";
+import { requireOwnOrigin } from "./middleware/origin.middleware.js";
 import healthRoutes from "./routes/health.routes.js";
 import routes from "./routes/index.js";
+import { noStore } from "./middleware/cache.middleware.js";
+import { getClientUrl } from "./utils/client-url.js";
 
 const app = express();
 
@@ -10,11 +14,10 @@ const app = express();
 app.set("trust proxy", 1);
 
 // Middlewares
-const clientUrl = process.env.CLIENT_URL || "http://localhost:8080";
-
+app.use(noStore);
 app.use(
   cors({
-    origin: clientUrl,
+    origin: getClientUrl(),
     credentials: true,
   }),
 );
@@ -23,7 +26,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // Routes
 app.use("/api/v1/health", healthRoutes);
-app.use("/api/v1", routes);
+app.use("/api/v1", requireOwnOrigin, loadLogin, routes);
 
 app.use(errorMiddleware);
 

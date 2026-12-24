@@ -14,5 +14,7 @@ export default defineConfig({
     host: "localhost",
     port: 8080,
     strictPort: true,
+    // The live site passes these on to the backend in the same way.
+    proxy: { "/api": "http://localhost:5000" },
   },
 });

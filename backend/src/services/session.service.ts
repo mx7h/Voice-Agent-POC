@@ -37,7 +37,7 @@ export class SessionService {
     return `session-lock:${sessionId}`;
   }
 
-  async createSession(restaurantId: unknown): Promise<Session> {
+  async createSession(restaurantId: unknown, userId?: string): Promise<Session> {
     const restaurant = await restaurantService.getRestaurantById(String(restaurantId ?? ""));
 
     const sessionId = randomUUID();
@@ -45,6 +45,7 @@ export class SessionService {
     const session: Session = {
       sessionId,
       restaurantId: String(restaurant._id),
+      userId,
       customer: null,
       cart: createEmptyCart(),
       currentState: "active",
@@ -79,6 +80,31 @@ export class SessionService {
     }
 
     return parsed;
+  }
+
+  /**
+   * Once a session belongs to an account, everybody else gets the same "not
+   * found" as for a session that does not exist.
+   */
+  async assertAccess(sessionId: string, userId?: string) {
+    this.assertOwner(await this.getSession(sessionId), userId);
+  }
+
+  /**
+   * Gives a guest's session to the account that uses it now, which is how a cart
+   * survives signing in.
+   */
+  async joinAccount(sessionId: string, userId?: string) {
+    const session = await this.getSession(sessionId);
+
+    this.assertOwner(session, userId);
+
+    if (session.userId || !userId) return;
+
+    await this.mutate(sessionId, (current) => {
+      this.assertOwner(current, userId);
+      current.userId = userId;
+    });
   }
 
   /**
@@ -121,6 +147,12 @@ export class SessionService {
 
   async deleteSession(sessionId: string) {
     await redisClient.del(this.getKey(sessionId));
+  }
+
+  private assertOwner(session: Session, userId?: string) {
+    if (session.userId && session.userId !== userId) {
+      throw new ApiError(StatusCodes.NOT_FOUND, "Session not found");
+    }
   }
 
   private parseCustomer({ name, phone }: { name?: unknown; phone?: unknown }): Customer {

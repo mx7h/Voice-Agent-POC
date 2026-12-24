@@ -11,7 +11,8 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { setSessionError, withSession } from "@/redux/slices/sessionSlice";
 import { fetchCart } from "@/redux/slices/cartSlice";
 import { appendEntry, clearTranscript, setStatus } from "@/redux/slices/transcriptSlice";
-import { getErrorMessage } from "@/lib/errors";
+import { fetchMe, openSignIn } from "@/redux/slices/authSlice";
+import { getErrorMessage, isSignInRequired } from "@/lib/errors";
 import GuestDetailsDialog from "../order/GuestDetailsDialog";
 
 import type { LocalAudioTrack, RemoteTrack } from "livekit-client";
@@ -25,6 +26,7 @@ type AppMessage =
 
 const APP_TOPIC = "app";
 const RECONNECT_TOAST_ID = "livekit-reconnect";
+const SIGN_IN_REASON = "Sign in to order by voice";
 
 function parseAppMessage(payload: Uint8Array): AppMessage | null {
   try {
@@ -53,6 +55,7 @@ export default function VoiceCallButton() {
   const status = useAppSelector((s) => s.transcript.status);
 
   const isOpen = useAppSelector((s) => s.restaurant.current?.isOpen ?? false);
+  const isGuest = useAppSelector((s) => s.auth.isReady && s.auth.user === null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const connecting = status === "connecting";
@@ -254,6 +257,11 @@ export default function VoiceCallButton() {
       return;
     }
 
+    if (isGuest) {
+      dispatch(openSignIn(SIGN_IN_REASON));
+      return;
+    }
+
     try {
       dispatch(clearTranscript());
       dispatch(setStatus("connecting"));
@@ -357,6 +365,13 @@ export default function VoiceCallButton() {
 
       await cleanupLiveKit("failed");
 
+      // The sign-in has ended since the page was opened.
+      if (isSignInRequired(error)) {
+        void dispatch(fetchMe());
+        dispatch(openSignIn(SIGN_IN_REASON));
+        return;
+      }
+
       const message = getErrorMessage(error, "Microphone or connection access denied");
 
       dispatch(setSessionError(message));
@@ -403,6 +418,10 @@ export default function VoiceCallButton() {
       return "The restaurant is closed right now";
     }
 
+    if (isGuest) {
+      return SIGN_IN_REASON;
+    }
+
     return "Tap to talk to voice agent";
   };
 
@@ -430,6 +449,9 @@ export default function VoiceCallButton() {
 
       <p role="status" className="select-none text-center text-sm text-muted-foreground">
         {getStatusText()}
+      </p>
+      <p className="text-center text-xs text-muted-foreground">
+        Calls are transcribed to take your order and improve the service.
       </p>
 
       <GuestDetailsDialog

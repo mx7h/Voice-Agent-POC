@@ -4,14 +4,15 @@ This document describes the Mongoose models in `backend/src/models`.
 
 ## Scope
 
-The source defines four MongoDB models:
+The source defines five MongoDB models:
 
 - `Restaurant`
 - `Menu`
 - `Order`
 - `Analytics`
+- `User`
 
-The session and cart live in Redis; see the notes at the end.
+The session, the cart and logins live in Redis; see the notes at the end.
 
 ---
 
@@ -68,9 +69,25 @@ classDiagram
         +ModifierGroup[] modifierGroups
     }
 
+    class User {
+        +ObjectId _id
+        +String email
+        +Boolean emailVerified
+        +String googleSub
+        +String passwordHash
+        +String name
+        +String picture
+        +String phone
+        +Number loginVersion
+        +Date lastLoginAt
+        +Date createdAt
+        +Date updatedAt
+    }
+
     class Order {
         +ObjectId _id
         +String sessionId
+        +ObjectId userId
         +ObjectId restaurantId
         +String restaurantName
         +String orderNumber
@@ -147,6 +164,7 @@ classDiagram
 
     Restaurant "1" --> "*" Menu : restaurantId
     Restaurant "1" --> "*" Order : restaurantId
+    User "0..1" --> "*" Order : userId
     Restaurant "1" --> "*" Analytics : restaurantId
     Menu "1" *-- "*" ModifierGroup : embeds
     ModifierGroup "1" *-- "*" ModifierOption : embeds
@@ -291,22 +309,23 @@ Order
 
 ## Fields
 
-| Field            | Type        |  Required | Default / Rules         |
-| ---------------- | ----------- | --------: | ----------------------- |
-| `sessionId`      | String      |       Yes | Indexed                 |
-| `restaurantId`   | ObjectId    |        No | References `Restaurant` |
-| `restaurantName` | String      |        No | Name at order time      |
-| `orderNumber`    | String      |       Yes | Unique                  |
-| `customerName`   | String      |       Yes | Trimmed                 |
-| `customerPhone`  | String      |       Yes | Trimmed                 |
-| `customerEmail`  | String      |        No | Lowercased and trimmed  |
-| `items`          | OrderItem[] |       Yes | Embedded order items    |
-| `subtotal`       | Number      |       Yes | Minimum `0`             |
-| `tax`            | Number      |        No | `0`; minimum `0`        |
-| `total`          | Number      |       Yes | Minimum `0`             |
-| `orderStatus`    | String      |        No | `"pending"`; indexed    |
-| `createdAt`      | Date        | Automatic | Added by timestamps     |
-| `updatedAt`      | Date        | Automatic | Added by timestamps     |
+| Field            | Type        |  Required | Default / Rules                             |
+| ---------------- | ----------- | --------: | ------------------------------------------- |
+| `sessionId`      | String      |       Yes | Indexed                                     |
+| `userId`         | ObjectId    |        No | References `User`; missing for guest orders |
+| `restaurantId`   | ObjectId    |        No | References `Restaurant`                     |
+| `restaurantName` | String      |        No | Name at order time                          |
+| `orderNumber`    | String      |       Yes | Unique                                      |
+| `customerName`   | String      |       Yes | Trimmed                                     |
+| `customerPhone`  | String      |       Yes | Trimmed                                     |
+| `customerEmail`  | String      |        No | Lowercased and trimmed                      |
+| `items`          | OrderItem[] |       Yes | Embedded order items                        |
+| `subtotal`       | Number      |       Yes | Minimum `0`                                 |
+| `tax`            | Number      |        No | `0`; minimum `0`                            |
+| `total`          | Number      |       Yes | Minimum `0`                                 |
+| `orderStatus`    | String      |        No | `"pending"`; indexed                        |
+| `createdAt`      | Date        | Automatic | Added by timestamps                         |
+| `updatedAt`      | Date        | Automatic | Added by timestamps                         |
 
 ## Order status enum
 
@@ -357,6 +376,10 @@ Selected modifiers are embedded subdocuments with `_id: false`.
   orderStatus: 1;
 }
 {
+  createdAt: -1;
+}
+{
+  userId: 1;
   createdAt: -1;
 }
 ```
@@ -462,6 +485,34 @@ The average backend tool latency is **derived when reading**: `totalLatency / la
 
 ---
 
+# 5. User
+
+MongoDB model name:
+
+```text
+User
+```
+
+## Fields
+
+| Field           | Type    |  Required | Default / Rules                                                                               |
+| --------------- | ------- | --------: | --------------------------------------------------------------------------------------------- |
+| `email`         | String  |        No | Unique when set, lowercased. Removed when Google proves it belongs to somebody else           |
+| `emailVerified` | Boolean |        No | `false`; `true` only when Google runs the mailbox                                             |
+| `googleSub`     | String  |        No | Unique when set. Google's permanent id of the account                                         |
+| `passwordHash`  | String  |        No | Salted scrypt hash; none once Google is connected. Not part of query results unless asked for |
+| `name`          | String  |        No | Trimmed                                                                                       |
+| `picture`       | String  |        No | Image address from Google                                                                     |
+| `phone`         | String  |        No | Last number used for an order, to prefill the next one                                        |
+| `loginVersion`  | Number  |        No | `0`. Goes up to end every login of the account                                                |
+| `lastLoginAt`   | Date    |        No |                                                                                               |
+| `createdAt`     | Date    | Automatic | Added by timestamps                                                                           |
+| `updatedAt`     | Date    | Automatic | Added by timestamps                                                                           |
+
+Admin rights are not stored: they follow from `ADMIN_EMAILS` on every request.
+
+---
+
 # Relationships
 
 ## Restaurant to Menu
@@ -512,6 +563,7 @@ The relationship is optional because analytics starts before an order exists.
    interface Session {
      sessionId: string;
      restaurantId: string; // fixed for the whole session
+     userId?: string; // the account it belongs to; missing for guests
      customer: { name: string; phone: string } | null; // null until the guest fills in the form
      cart: { items: CartItem[]; subtotal: number; tax: number; total: number };
      currentState: "active" | "order_placed";
@@ -533,6 +585,8 @@ The relationship is optional because analytics starts before an order exists.
    ```
 
    Writers lock `session-lock:<id>` while they change a session.
+
+   Logins are in Redis too: `login:<SHA-256 of the cookie>` holds the user id, how they signed in and when. It ends after 7 days without use.
 
 2. Modifier options are embedded without their own `_id`, so selected modifiers are identified by `groupName` + `optionName` and are priced from the menu document at the time they are added.
 

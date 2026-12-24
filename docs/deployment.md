@@ -275,8 +275,14 @@ LIVEKIT_URL=wss://your-project.livekit.cloud
 LIVEKIT_API_KEY=your_livekit_api_key
 LIVEKIT_API_SECRET=your_livekit_api_secret
 
-# Required in production: protects analytics reads, the all-orders list,
-# order status updates and restaurant updates (they answer 503 without it)
+# "Continue with Google", see 9.5. Without it visitors can only use a password.
+GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+
+# Google accounts with admin rights, separated by commas: analytics reads, the all-orders list,
+# order status updates and restaurant updates
+ADMIN_EMAILS=you@gmail.com
+
+# Older way into the admin routes. Remove it once signing in with Google works.
 ADMIN_API_KEY=a_long_random_string
 
 # Optional: voice calls that may start per hour, all visitors together (default 100)
@@ -336,6 +342,18 @@ curl -X POST \
 
 If the health route is mounted outside `/api/v1`, use the path defined in the final backend router.
 
+### 9.5 Create the Google client
+
+In the [Google Cloud console](https://console.cloud.google.com/auth/clients):
+
+1. Set up the consent screen: app name, support email, audience **External**. Only the basic profile and email address are used, so Google does not have to review the app.
+2. Create a client of type **Web application**.
+3. Under **Authorized JavaScript origins**, add the website address, `http://localhost` and `http://localhost:8080`. No redirect address is needed.
+4. Publish the app. Until then only listed test users can sign in.
+5. Copy the client ID into `GOOGLE_CLIENT_ID`. The client secret is not used.
+
+Admins should turn on two-step verification for their Google account.
+
 ---
 
 ## 10. Frontend Deployment on Render
@@ -357,8 +375,10 @@ Publish Directory: dist
 Add:
 
 ```env
-VITE_API_URL=https://voice-agent-poc-f2tv.onrender.com/api/v1
+VITE_API_URL=/api/v1
 ```
+
+The website must call the API through its own address. With the address of the backend here, browsers refuse the login cookie and nobody can sign in.
 
 Vite only exposes variables prefixed with `VITE_`.
 
@@ -372,9 +392,17 @@ MONGO_URI
 REDIS_URL
 ```
 
-### 10.3 React Router rewrite
+### 10.3 Rewrite rules
 
-Add this rewrite rule in Render:
+Add two rewrite rules in Render, in this order. The first passes API requests on to the backend:
+
+```text
+Source: /api/*
+Destination: https://voice-agent-poc-f2tv.onrender.com/api/*
+Action: Rewrite
+```
+
+The second serves the website for every other address:
 
 ```text
 Source: /*
@@ -382,7 +410,7 @@ Destination: /index.html
 Action: Rewrite
 ```
 
-This prevents `404` errors when refreshing routes such as:
+It prevents `404` errors when refreshing routes such as:
 
 ```text
 /r/food-paradise
@@ -481,13 +509,15 @@ REDIS_URL=...
 LIVEKIT_URL=wss://voice-agent-poc-vx5xjz20.livekit.cloud
 LIVEKIT_API_KEY=...
 LIVEKIT_API_SECRET=...
+GOOGLE_CLIENT_ID=...
+ADMIN_EMAILS=...
 ADMIN_API_KEY=...
 ```
 
 ### Frontend
 
 ```env
-VITE_API_URL=https://voice-agent-poc-f2tv.onrender.com/api/v1
+VITE_API_URL=/api/v1
 ```
 
 ### LiveKit agent
@@ -540,6 +570,8 @@ Confirm that:
 
 Confirm that:
 
+- A guest who taps the microphone is asked to sign in, and the cart is still there afterwards
+- Signing in works with Google and with a password, and survives a refresh
 - A new session ID is created
 - The LiveKit connection succeeds
 - Microphone permission is requested
@@ -615,7 +647,14 @@ VITE_API_URL
 CLIENT_URL
 ```
 
-Confirm the Render frontend origin is allowed by backend CORS.
+Confirm that the `/api/*` rewrite rule exists and stands above the `/*` rule.
+
+### Signing in does not work
+
+- "This website may not use the API": `CLIENT_URL` on the backend is not exactly the address of the website.
+- Signed out again after every refresh: `VITE_API_URL` is not `/api/v1`, so the browser refuses the cookie.
+- No Google button: `GOOGLE_CLIENT_ID` is missing on the backend.
+- Google shows an error: the website address is missing from the authorized JavaScript origins.
 
 ### LiveKit connection fails
 
@@ -732,7 +771,8 @@ Before deployment:
 [ ] Redis connection works
 [ ] Backend Render deployment succeeds
 [ ] Frontend Render build succeeds
-[ ] React Router rewrite is configured
+[ ] Both rewrite rules are configured, `/api/*` first
+[ ] Signing in works and survives a refresh
 [ ] Backend CLIENT_URL matches frontend URL
 [ ] LiveKit token route works
 [ ] Agent deployment is active

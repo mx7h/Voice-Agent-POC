@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { orderApi } from "@/api/order.api";
 import { orderStore } from "@/lib/storage";
 import type { Order } from "@/types";
+import { signedOut, type AuthState } from "./authSlice";
 
 interface OrderState {
   current: Order | null;
@@ -16,19 +17,23 @@ export const placeOrder = createAsyncThunk("order/place", async (sessionId: stri
   orderApi.place(sessionId),
 );
 
-const MAX_SESSIONS = 20;
+const isSignedIn = (state: unknown) => (state as { auth: AuthState }).auth.user !== null;
 
-// Every order placed from this browser, at any restaurant, newest first.
-export const fetchOrders = createAsyncThunk("order/list", async () => {
-  const sessionIds = [...new Set(Object.values(orderStore.all()))].slice(-MAX_SESSIONS);
-  const lists = await Promise.all(sessionIds.map(orderApi.listBySession));
-  return lists.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+// Every order of the account, and every order placed from this browser, newest first.
+export const fetchOrders = createAsyncThunk("order/list", async (_: void, { getState }) => {
+  const lists = await Promise.all([
+    ...(isSignedIn(getState()) ? [orderApi.listMine()] : []),
+    ...orderStore.recentSessionIds().map(orderApi.listBySession),
+  ]);
+  const byId = new Map(lists.flat().map((order) => [order._id, order]));
+  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 });
 
-export const fetchOrder = createAsyncThunk("order/get", async (id: string) => {
+export const fetchOrder = createAsyncThunk("order/get", async (id: string, { getState }) => {
   const sessionId = orderStore.all()[id];
-  if (!sessionId) throw new Error("Open this order in the browser it was placed from.");
-  return orderApi.get(id, sessionId);
+  if (sessionId) return orderApi.get(id, sessionId);
+  if (isSignedIn(getState())) return orderApi.getMine(id);
+  throw new Error("Sign in to see this order, or open it in the browser it was placed from.");
 });
 
 const slice = createSlice({
@@ -36,6 +41,7 @@ const slice = createSlice({
   initialState,
   reducers: {},
   extraReducers: (b) => {
+    b.addCase(signedOut, () => initialState);
     b.addCase(placeOrder.pending, (s) => {
       s.loading = true;
       s.error = null;

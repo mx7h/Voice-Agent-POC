@@ -10,6 +10,9 @@ import {
 } from "@/components/ui/dialog";
 import { getErrorMessage } from "@/lib/errors";
 import { guestStore } from "@/lib/storage";
+import { useAppDispatch, useAppSelector } from "@/redux/hooks";
+import { contactSaved } from "@/redux/slices/authSlice";
+import TextField from "../common/TextField";
 
 interface GuestDetailsDialogProps {
   sessionId: string | null;
@@ -20,15 +23,17 @@ interface GuestDetailsDialogProps {
   onSaved: () => Promise<void> | void;
 }
 
-const inputClass =
-  "mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-base font-normal";
-
 function GuestDetailsForm({
   sessionId,
   submitLabel,
   onSaved,
 }: Pick<GuestDetailsDialogProps, "sessionId" | "submitLabel" | "onSaved">) {
-  const [details, setDetails] = useState(guestStore.get);
+  const dispatch = useAppDispatch();
+  const user = useAppSelector((s) => s.auth.user);
+  // What this browser remembers of a guest may belong to somebody else than the signed-in visitor.
+  const [details, setDetails] = useState(() =>
+    user ? { name: user.name, phone: user.phone } : guestStore.get(),
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const errorId = useId();
@@ -40,7 +45,8 @@ function GuestDetailsForm({
     setError(null);
     try {
       await sessionApi.setCustomer(sessionId, details);
-      guestStore.set(details);
+      if (user) dispatch(contactSaved(details));
+      else guestStore.set(details);
       await onSaved();
     } catch (e) {
       setError(getErrorMessage(e, "Could not save your details"));
@@ -51,28 +57,22 @@ function GuestDetailsForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" aria-describedby={error ? errorId : undefined}>
-      <label className="block text-sm font-medium">
-        Name
-        <input
-          required
-          maxLength={80}
-          autoComplete="name"
-          value={details.name}
-          onChange={(e) => setDetails({ ...details, name: e.target.value })}
-          className={inputClass}
-        />
-      </label>
-      <label className="block text-sm font-medium">
-        Phone number
-        <input
-          required
-          type="tel"
-          autoComplete="tel"
-          value={details.phone}
-          onChange={(e) => setDetails({ ...details, phone: e.target.value })}
-          className={inputClass}
-        />
-      </label>
+      <TextField
+        label="Name"
+        required
+        maxLength={80}
+        autoComplete="name"
+        value={details.name}
+        onChange={(e) => setDetails({ ...details, name: e.target.value })}
+      />
+      <TextField
+        label="Phone number"
+        required
+        type="tel"
+        autoComplete="tel"
+        value={details.phone}
+        onChange={(e) => setDetails({ ...details, phone: e.target.value })}
+      />
       {error && (
         <p id={errorId} role="alert" className="text-sm text-destructive">
           {error}

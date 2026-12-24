@@ -1,10 +1,18 @@
 import { ReceiptText, ShoppingCart, Store } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { useAppSelector } from "@/redux/hooks";
+import UserMenu from "../auth/UserMenu";
 import BrandMark from "../common/BrandMark";
 
+// The narrowest phones have no room for everything: the logo leads to the restaurants too.
 const links = [
-  { to: "/", label: "Restaurants", icon: Store, end: true },
+  {
+    to: "/",
+    label: "Restaurants",
+    icon: Store,
+    end: true,
+    visibility: "max-[359px]:hidden",
+  },
   { to: "/orders", label: "Orders", icon: ReceiptText },
 ];
 
@@ -25,16 +33,16 @@ export default function Header() {
           <span className="sr-only sm:not-sr-only">Voice AI Ordering</span>
         </Link>
         <nav aria-label="Main" className="flex items-center gap-1">
-          {links.map(({ to, label, icon: Icon, end }) => (
+          {links.map(({ to, label, icon: Icon, end, visibility = "" }) => (
             <NavLink
               key={to}
               to={to}
               end={end}
               className={({ isActive }) =>
-                `${linkClass} ${isActive ? "bg-primary text-primary-foreground" : "hover:bg-accent"}`
+                `${linkClass} ${visibility} ${isActive ? "bg-primary text-primary-foreground" : "hover:bg-accent"}`
               }
             >
-              <Icon aria-hidden className="h-4 w-4" />
+              <Icon aria-hidden className="h-4 w-4 max-[400px]:hidden" />
               {label}
             </NavLink>
           ))}
@@ -51,6 +59,7 @@ export default function Header() {
               </span>
             </Link>
           )}
+          <UserMenu />
         </nav>
       </div>
     </header>

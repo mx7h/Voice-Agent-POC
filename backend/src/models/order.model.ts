@@ -78,6 +78,12 @@ const orderSchema = new Schema(
       index: true,
     },
 
+    // Missing for guest orders.
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+
     // Not required: orders placed before restaurants were selectable have neither field.
     restaurantId: {
       type: Schema.Types.ObjectId,
@@ -150,5 +156,6 @@ const orderSchema = new Schema(
 );
 
 orderSchema.index({ createdAt: -1 });
+orderSchema.index({ userId: 1, createdAt: -1 });
 
 export const Order = model("Order", orderSchema);

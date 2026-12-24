@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
 
 import { ORDER_STATUSES, type OrderStatus } from "../models/order.model.js";
 import { orderRepository } from "../repositories/index.js";
@@ -15,6 +16,8 @@ import { HOUR, useLimit } from "../utils/request-limit.js";
 const ORDERS_PER_SESSION = { name: "order-session", limit: 5, windowSeconds: HOUR };
 
 const MAX_ORDER_TOTAL = 50_000;
+
+const claimSchema = z.strictObject({ sessionIds: z.array(z.string().max(100)).max(100) });
 
 /**
  * Thrown when the guest has not filled in the details form yet. REST turns it
@@ -60,6 +63,7 @@ export class OrderService {
 
       const created = await orderRepository.createOrder({
         sessionId,
+        userId: session.userId,
         restaurantId,
         restaurantName: restaurant.name,
         orderNumber: this.generateOrderNumber(),
@@ -108,14 +112,14 @@ export class OrderService {
   }
 
   /**
-   * An order as seen by the guest who placed it. Orders carry a name and phone
+   * An order as seen by the visitor who placed it. Orders carry a name and phone
    * number, so knowing the order id alone is not enough: any other caller gets
    * the same "not found" as for an id that does not exist.
    */
-  async getOrderForSession(orderId: string, sessionId: string) {
+  async getOrderForSession(orderId: string, sessionId: string, userId?: string) {
     const order = await this.getOrder(orderId);
 
-    if (order.sessionId !== sessionId) {
+    if (order.sessionId !== sessionId || !this.mayRead(order, userId)) {
       throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
     }
 
@@ -125,8 +129,27 @@ export class OrderService {
   /**
    * Orders placed from one session
    */
-  async getOrdersBySession(sessionId: string) {
-    return orderRepository.getOrdersBySession(sessionId);
+  async getOrdersBySession(sessionId: string, userId?: string) {
+    const orders = await orderRepository.getOrdersBySession(sessionId);
+
+    return orders.filter((order) => this.mayRead(order, userId));
+  }
+
+  async getOrderForUser(orderId: string, userId: string) {
+    const order = await this.getOrder(orderId);
+
+    if (!order.userId || String(order.userId) !== userId) {
+      throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
+    }
+
+    return order;
+  }
+
+  /**
+   * Orders of one account, from every device
+   */
+  async getOrdersByUser(userId: string) {
+    return orderRepository.getOrdersByUser(userId);
   }
 
   /**
@@ -156,6 +179,23 @@ export class OrderService {
     }
 
     return order;
+  }
+
+  /** An order of an account can only be read while signed in to it. */
+  private mayRead(order: { userId?: unknown }, userId?: string) {
+    return !order.userId || String(order.userId) === userId;
+  }
+
+  /**
+   * Moves orders placed as a guest into the account the visitor signed in to.
+   * Knowing a session id already allows reading its guest orders.
+   */
+  async claimGuestOrders(input: unknown, userId: string) {
+    const claim = claimSchema.safeParse(input);
+
+    if (!claim.success) throw new ApiError(StatusCodes.BAD_REQUEST, "Invalid request");
+
+    await orderRepository.assignGuestOrders(claim.data.sessionIds, userId);
   }
 
   private assertOrderId(orderId: string) {

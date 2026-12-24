@@ -1,12 +1,12 @@
 import axios from "axios";
-
-export const API_BASE_URL =
-  (import.meta.env.VITE_API_URL as string) || "http://localhost:5000/api/v1";
+import { ApiError } from "@/lib/errors";
 
 export const api = axios.create({
-  baseURL: API_BASE_URL,
+  // The website's own address, which passes the API on: `vite.config.ts` does that in development
+  // and a rewrite rule on the live site. Browsers do not keep a login cookie of another site.
+  baseURL: (import.meta.env.VITE_API_URL as string) || "/api/v1",
   timeout: 15000,
-  withCredentials: false,
+  withCredentials: true,
 });
 
 api.interceptors.response.use(
@@ -17,7 +17,10 @@ api.interceptors.response.use(
   },
   (err) => {
     // Standardize error shape
-    const message = err?.response?.data?.message || err?.message || "Network error";
-    return Promise.reject(new Error(message));
+    const { status, data } = err?.response ?? {};
+    const message = data?.message || err?.message || "Network error";
+    return Promise.reject(
+      new ApiError(message, { status, code: data?.code, details: data?.details }),
+    );
   },
 );

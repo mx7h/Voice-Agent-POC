@@ -19,6 +19,7 @@ A customer can speak naturally with the AI agent, ask about the menu, select req
 - Live cart updates pushed over the LiveKit data channel (with a slow REST polling fallback)
 - Redis-backed session and cart management
 - MongoDB order persistence
+- Accounts with Google or a password; voice calls need one, ordering by tapping does not
 - Live caller and agent transcript
 - Orders dashboard
 - Analytics dashboard
@@ -190,8 +191,14 @@ LIVEKIT_URL=wss://your-project.livekit.cloud
 LIVEKIT_API_KEY=your_livekit_api_key
 LIVEKIT_API_SECRET=your_livekit_api_secret
 
-# Protects the admin routes (analytics reads, all-orders list, order status and restaurant updates).
-# Required in production: without it those routes answer 503.
+# Optional: "Continue with Google" (docs/deployment.md, 9.5)
+GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
+
+# Google accounts with admin rights, separated by commas (analytics reads, all-orders list,
+# order status and restaurant updates)
+ADMIN_EMAILS=you@gmail.com
+
+# Older way into the admin routes
 ADMIN_API_KEY=a_long_random_string
 
 # Optional: voice calls that may start per hour, all visitors together (default 100)
@@ -220,8 +227,10 @@ LiveKit Cloud injects the agent connection credentials automatically during depl
 ### Frontend `.env`
 
 ```env
-VITE_API_URL=http://localhost:5000/api/v1
+VITE_API_URL=/api/v1
 ```
+
+This is also the default. The website passes `/api` on to the backend, so that both share one address and browsers keep the login cookie: `vite.config.ts` does it in development, a rewrite rule on Render.
 
 The admin key is never part of the frontend: staff type it on the analytics page.
 
@@ -298,7 +307,7 @@ frontend/.env
 ```
 
 ```env
-VITE_API_URL=http://localhost:5000/api/v1
+VITE_API_URL=/api/v1
 ```
 
 ### 9. Start the frontend
@@ -343,10 +352,24 @@ POST /api/v1/sessions
 GET  /api/v1/sessions/:sessionId
 ```
 
+### Accounts
+
+```http
+GET  /api/v1/auth/me
+POST /api/v1/auth/register
+POST /api/v1/auth/login
+POST /api/v1/auth/google
+POST /api/v1/auth/password
+POST /api/v1/auth/logout
+GET  /api/v1/me/orders
+GET  /api/v1/me/orders/:orderId
+POST /api/v1/me/orders/claim
+```
+
 ### LiveKit
 
 ```http
-GET /api/v1/livekit/token/:sessionId
+POST /api/v1/livekit/token/:sessionId
 ```
 
 ### Restaurant and Menu
@@ -409,9 +432,13 @@ Build Command: npm install && npm run build
 Publish Directory: dist
 ```
 
-React Router rewrite:
+Rewrite rules, in this order:
 
 ```text
+Source: /api/*
+Destination: https://voice-agent-poc-f2tv.onrender.com/api/*
+Action: Rewrite
+
 Source: /*
 Destination: /index.html
 Action: Rewrite
@@ -495,6 +522,7 @@ lk agent logs
 - Token usage can be optimized further by reducing prompt size, tool descriptions, and conversation history.
 - The current POC uses a web voice interface rather than a production SIP/phone integration.
 - Payments are outside the current POC scope.
+- The project cannot send email yet: addresses of password accounts are not checked, and a forgotten password cannot be reset.
 - Render free services may introduce cold-start delays.
 - The agent depends on third-party service limits from Groq, Deepgram, LiveKit, MongoDB Atlas, and Upstash.
 
@@ -504,7 +532,7 @@ lk agent logs
 - SMS and email order confirmation
 - Real phone-call/SIP integration
 - Payment integration
-- Customer authentication
+- Email verification and password reset
 - Admin menu management
 - Improved transcript storage
 - Multi-restaurant support
@@ -515,6 +543,7 @@ lk agent logs
 
 - Never commit `.env` or `secrets.env`.
 - Keep `LIVEKIT_API_SECRET` on the backend only.
+- Turn on two-step verification for the Google accounts in `ADMIN_EMAILS`.
 - Keep provider API keys on the backend or agent only.
 - LiveKit participant tokens may be sent to the frontend because they are short-lived room-access tokens
 

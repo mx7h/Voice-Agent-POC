@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import { getSessionScope, orderController } from "../controllers/order.controller.js";
 import { requireAdmin } from "../middleware/admin.middleware.js";
 import { limitPerVisitor } from "../middleware/rate-limit.middleware.js";
+import { requireSessionAccess } from "../middleware/session.middleware.js";
 import { HOUR } from "../utils/request-limit.js";
 
 const router = Router();
@@ -19,6 +20,7 @@ const sessionScopedOrAdmin = (req: Request, res: Response, next: NextFunction) =
 router.post(
   "/:sessionId",
   limitPerVisitor({ name: "order", limit: 10, windowSeconds: HOUR }),
+  requireSessionAccess,
   orderController.placeOrder,
 );
 

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
+import { openSignIn } from "@/redux/slices/authSlice";
 import { fetchOrders } from "@/redux/slices/orderSlice";
 import Loading from "@/components/common/Loading";
 import EmptyState from "@/components/common/EmptyState";
@@ -12,24 +13,41 @@ import { formatCurrency, formatDate } from "@/lib/format";
 export default function OrdersHistoryPage() {
   const dispatch = useAppDispatch();
   const { list: orders, loading, error } = useAppSelector((s) => s.order);
+  const { isReady, user } = useAppSelector((s) => s.auth);
+  const userId = user?.id;
 
   useEffect(() => {
-    void dispatch(fetchOrders());
-  }, [dispatch]);
+    if (isReady) void dispatch(fetchOrders());
+  }, [dispatch, isReady, userId]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Your orders</h1>
-          <p className="text-sm text-muted-foreground">Orders placed from this browser</p>
+          <p className="text-sm text-muted-foreground">
+            {user ? "Orders of your account, on every device" : "Orders placed from this browser"}
+          </p>
         </div>
         <Button variant="outline" onClick={() => void dispatch(fetchOrders())} disabled={loading}>
           Refresh
         </Button>
       </div>
 
-      {loading && <Loading />}
+      {isReady && !user && (
+        <p className="text-sm text-muted-foreground">
+          Ordered on another device?
+          <button
+            type="button"
+            className="min-h-11 px-1.5 font-medium text-foreground underline underline-offset-4"
+            onClick={() => dispatch(openSignIn("Sign in to see all your orders."))}
+          >
+            Sign in
+          </button>
+        </p>
+      )}
+
+      {(loading || !isReady) && <Loading />}
       {error && !loading && (
         <ErrorState
           title="Could not load orders"
@@ -37,7 +55,7 @@ export default function OrdersHistoryPage() {
           onRetry={() => void dispatch(fetchOrders())}
         />
       )}
-      {!loading && !error && orders.length === 0 && (
+      {isReady && !loading && !error && orders.length === 0 && (
         <EmptyState
           title="No orders yet"
           description="Orders you place will appear here."

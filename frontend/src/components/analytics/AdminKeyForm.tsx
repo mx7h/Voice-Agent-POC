@@ -2,8 +2,13 @@ import { useState } from "react";
 import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { adminKeyStore } from "@/lib/storage";
+import { useAppDispatch, useAppSelector } from "@/redux/hooks";
+import { openSignIn } from "@/redux/slices/authSlice";
+import TextField from "../common/TextField";
 
 export default function AdminKeyForm({ onSubmit }: { onSubmit: () => void }) {
+  const dispatch = useAppDispatch();
+  const user = useAppSelector((s) => s.auth.user);
   const [key, setKey] = useState("");
   const wasRejected = adminKeyStore.get() !== "";
 
@@ -20,17 +25,28 @@ export default function AdminKeyForm({ onSubmit }: { onSubmit: () => void }) {
         <KeyRound aria-hidden className="h-4 w-4 text-brand" />
         Staff only
       </h2>
-      <label className="block text-sm font-medium">
-        Admin key
-        <input
-          required
-          type="password"
-          autoComplete="off"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-base"
-        />
-      </label>
+      {user ? (
+        <p className="text-sm text-muted-foreground">
+          {user.email} is not signed in as an admin. Admins sign in with Google.
+        </p>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10 w-full"
+          onClick={() => dispatch(openSignIn("Admins sign in with Google."))}
+        >
+          Sign in as admin
+        </Button>
+      )}
+      <TextField
+        label="Admin key"
+        required
+        type="password"
+        autoComplete="off"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+      />
       {wasRejected && (
         <p role="alert" className="text-sm text-destructive">
           That key was not accepted.

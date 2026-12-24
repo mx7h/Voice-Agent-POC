@@ -84,6 +84,7 @@ Main responsibilities:
 
 - List the restaurants, and open one at `/r/:slug`
 - Create one ordering session per restaurant, and keep its cart for the next visit
+- Sign visitors in with Google or a password, and ask guests to sign in before a call
 - Collect the guest's name and phone before an order
 - Request a LiveKit token from the backend
 - Connect the customer to the LiveKit room
@@ -101,6 +102,7 @@ src/
 ├── api/                  # one axios module per backend resource (*.api.ts)
 ├── components/
 │   ├── analytics/        # AnalyticsPanel, AdminKeyForm
+│   ├── auth/             # SignInDialog, UserMenu, ChangePasswordForm, ...
 │   ├── cart/             # CartPanel, CartItemRow, PlaceOrderButton
 │   ├── common/           # BrandMark, EmptyState, ErrorState, FoodIcon, Loading, ...
 │   ├── layout/           # AppShell, Header, StatusBar
@@ -109,11 +111,11 @@ src/
 │   ├── restaurant/       # RestaurantCard, RestaurantInfo, RestaurantStatusBadge
 │   ├── transcript/       # TranscriptPanel, VoiceCallButton (LiveKit call)
 │   └── ui/               # shadcn/ui primitives (generated)
-├── hooks/                # useCartPolling, useOnline, useOrderPlaced
-├── lib/                  # errors, food-icons, format, storage, utils (shadcn cn helper)
+├── hooks/                # useCartPolling, useOnline, useOrderPlaced, useSignIn
+├── lib/                  # errors, food-icons, format, google, storage, utils (shadcn cn helper)
 ├── pages/                # one folder per route, each with index.tsx
 ├── redux/
-│   ├── slices/           # cart, menu, order, restaurant, session, transcript
+│   ├── slices/           # auth, cart, menu, order, restaurant, session, transcript
 │   ├── hooks.ts
 │   └── store.ts
 └── types/
@@ -125,6 +127,7 @@ The backend is built with Node.js, Express, TypeScript, Mongoose, Redis, and the
 
 Main responsibilities:
 
+- Create accounts, check sign-ins and keep logins
 - Create and retrieve ordering sessions
 - Generate LiveKit access tokens
 - Serve restaurant and menu data
@@ -184,7 +187,7 @@ sequenceDiagram
     B->>R: Create session and empty cart
     B-->>F: sessionId
 
-    F->>B: GET /livekit/token/:sessionId
+    F->>B: POST /livekit/token/:sessionId
     B-->>F: token + LiveKit URL + room=sessionId_random
 
     F->>L: Connect with token
@@ -451,6 +454,7 @@ Used for short-lived, frequently changing state:
 - Current cart
 - Session status
 - Current ordering state
+- Logins, under a hash of the cookie
 
 Example session state:
 
@@ -480,6 +484,7 @@ Used for persistent data:
 - Menus
 - Orders
 - Analytics
+- Users
 
 ## 11. Analytics Architecture
 
@@ -624,6 +629,7 @@ Upstash Redis
 - LiveKit participant token
 - LiveKit server URL
 - Public backend API URL
+- Google OAuth client ID
 
 ### Backend or agent only
 
@@ -636,9 +642,13 @@ Upstash Redis
 
 The backend generates short-lived LiveKit participant tokens. Provider secrets are never sent to the frontend.
 
-- `ADMIN_API_KEY`: staff type it on the analytics page; it is not in the frontend bundle
+- The website and the API share one address, so that the login cookie is first-party. The website passes `/api/*` on to the backend
+- Only signed-in visitors can start a call
+- A session and an order that belong to an account are visible to that account alone
+- Admin rights need a Google login with an address in `ADMIN_EMAILS`. Anybody can create a password account with somebody else's address, so a password login gives none
+- `ADMIN_API_KEY`: the older way in. Staff type it on the analytics page; it is not in the frontend bundle
 - Starting sessions and calls is rate limited per address, and calls also in total, because every call costs speech and LLM credit
-- An order can be read only with the session that placed it, or with the admin key
+- A guest's order can be read only with the session that placed it, or by an admin
 
 ## 15. Reliability Considerations
 
@@ -693,6 +703,7 @@ Current optimization areas:
 - LLM history can increase token usage over long calls
 - Third-party rate limits may affect the voice experience
 - Payments are not included
+- No email is sent: addresses of password accounts are not checked, and a forgotten password cannot be reset
 - SMS and email confirmation may be stubbed rather than sent through production providers
 
 ## 18. Future Architecture Improvements
@@ -702,7 +713,8 @@ Current optimization areas:
 - Provider fallback for STT, TTS, and LLM
 - Background notification queue
 - Real SMS and email providers
-- Authentication and role-based admin access
+- Email verification and password reset
+- Separate logins for restaurant owners
 - Multi-restaurant tenancy
 - Distributed tracing and structured observability
 - Retry and circuit-breaker patterns

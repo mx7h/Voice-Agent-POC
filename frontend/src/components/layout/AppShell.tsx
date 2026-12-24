@@ -1,4 +1,5 @@
 import { Outlet } from "react-router-dom";
+import SignInDialog from "../auth/SignInDialog";
 import Header from "./Header";
 import StatusBar from "./StatusBar";
 
@@ -16,6 +17,7 @@ export default function AppShell() {
         <Outlet />
       </main>
       <StatusBar />
+      <SignInDialog />
     </div>
   );
 }

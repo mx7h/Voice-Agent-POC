@@ -5,7 +5,7 @@ import { successResponse } from "../utils/api-response.js";
 
 export class LiveKitController {
   /**
-   * GET /api/v1/livekit/token/:sessionId
+   * POST /api/v1/livekit/token/:sessionId
    */
   createToken = async (req: Request, res: Response) => {
     const data = await liveKitService.createToken(req.params.sessionId as string);

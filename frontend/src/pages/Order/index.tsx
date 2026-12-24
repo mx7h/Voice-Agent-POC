@@ -13,10 +13,12 @@ export default function OrderPage() {
   const error = useAppSelector((s) => s.order.error);
   const order = current?._id === id ? current : null;
   const hasOrder = order !== null;
+  const isReady = useAppSelector((s) => s.auth.isReady);
+  const userId = useAppSelector((s) => s.auth.user?.id);
 
   useEffect(() => {
-    if (id && !hasOrder) dispatch(fetchOrder(id));
-  }, [id, hasOrder, dispatch]);
+    if (id && isReady && !hasOrder) dispatch(fetchOrder(id));
+  }, [id, isReady, userId, hasOrder, dispatch]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 p-4">

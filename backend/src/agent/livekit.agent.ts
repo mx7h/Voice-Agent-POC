@@ -18,7 +18,7 @@ import { AgentFunctions, type AgentClientMessage } from "./functions.js";
 import { createAgentTools } from "./tools.js";
 
 import { analyticsService, restaurantService, sessionService } from "../services/index.js";
-import { sessionIdFromRoomName } from "../utils/call-room.js";
+import { isFirstCallInRoom, sessionIdFromRoomName } from "../utils/call-room.js";
 
 /**
  * LiveKit agent workers run separately from the Express server, so MongoDB
@@ -73,10 +73,18 @@ export default defineAgent({
 
     console.log("Agent DB connections ready");
 
-    const sessionId = sessionIdFromRoomName(ctx.room.name ?? "");
+    const roomName = ctx.room.name ?? "";
+    const sessionId = sessionIdFromRoomName(roomName);
 
     if (!sessionId) {
       throw new Error("Session ID is missing from LiveKit room name");
+    }
+
+    if (!(await isFirstCallInRoom(roomName))) {
+      console.warn("[AGENT] Call refused: its token was used before", { sessionId });
+
+      await ctx.deleteRoom();
+      return;
     }
 
     console.log("Waiting for participant...");
