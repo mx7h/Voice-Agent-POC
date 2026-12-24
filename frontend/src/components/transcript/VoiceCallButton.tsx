@@ -149,10 +149,10 @@ export default function VoiceCallButton() {
         transcriptSegmentIdsRef.current.clear();
         dispatch(setStatus("idle"));
 
-        // Only a call that actually ran owns the session. Without one, the session and cart
-        // (e.g. created by adding menu items) are left alone.
+        // Only a call that actually ran owns the session. Without one, or when it failed to
+        // start, the session and cart (e.g. created by adding menu items) are left alone.
         if (voiceSessionId) {
-          dispatch(clearSession());
+          if (analyticsStatus === "completed") dispatch(clearSession());
 
           try {
             await analyticsApi.end(voiceSessionId, analyticsStatus);
@@ -384,7 +384,7 @@ export default function VoiceCallButton() {
     }
 
     if (recording) {
-      return "Voice agent is listening... Tap to stop";
+      return "Listening. Tap to stop";
     }
 
     return "Tap to talk to voice agent";
@@ -395,10 +395,10 @@ export default function VoiceCallButton() {
       <button
         type="button"
         onClick={recording ? stop : start}
-        disabled={connecting || reconnecting}
+        disabled={connecting}
         className={`inline-flex h-16 w-16 items-center justify-center rounded-full transition ${
           recording
-            ? "animate-pulse bg-red-500 text-white"
+            ? "bg-destructive text-destructive-foreground motion-safe:animate-pulse"
             : "bg-primary text-primary-foreground hover:opacity-90"
         } disabled:cursor-not-allowed disabled:opacity-40`}
         aria-label={recording ? "Stop voice session" : "Start voice session"}
@@ -412,7 +412,9 @@ export default function VoiceCallButton() {
         )}
       </button>
 
-      <p className="select-none text-xs text-muted-foreground">{getStatusText()}</p>
+      <p role="status" className="select-none text-center text-sm text-muted-foreground">
+        {getStatusText()}
+      </p>
     </div>
   );
 }

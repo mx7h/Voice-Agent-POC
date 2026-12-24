@@ -1,7 +1,9 @@
+import { Loader2 } from "lucide-react";
+
 export default function Loading({ label = "Loading..." }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground p-4">
-      <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-primary" />
+    <div role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+      <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
       {label}
     </div>
   );

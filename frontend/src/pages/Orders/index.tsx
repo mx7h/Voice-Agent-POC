@@ -4,6 +4,8 @@ import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { fetchOrders } from "@/redux/slices/orderSlice";
 import Loading from "@/components/common/Loading";
 import EmptyState from "@/components/common/EmptyState";
+import ErrorState from "@/components/common/ErrorState";
+import { Button } from "@/components/ui/button";
 import OrderStatusBadge from "@/components/order/OrderStatusBadge";
 import { formatCurrency, formatTime } from "@/lib/format";
 
@@ -24,24 +26,36 @@ export default function OrdersHistoryPage() {
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold">Orders History</h1>
-          <p className="text-xs text-muted-foreground">Past orders for this session</p>
+          <h1 className="text-2xl font-semibold">Your orders</h1>
+          <p className="text-sm text-muted-foreground">Orders from this session</p>
         </div>
-        <button
+        <Button
+          variant="outline"
           onClick={() => sessionId && dispatch(fetchOrders(sessionId))}
-          disabled={!sessionId}
-          className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
+          disabled={!sessionId || loading}
         >
           Refresh
-        </button>
+        </Button>
       </div>
 
       {sessionId && loading && <Loading />}
       {sessionId && error && !loading && (
-        <EmptyState title="Could not load orders" description={error} />
+        <ErrorState
+          title="Could not load orders"
+          description={error}
+          onRetry={() => void dispatch(fetchOrders(sessionId))}
+        />
       )}
       {settled && orders.length === 0 && (
-        <EmptyState title="No past orders yet" description="Placed orders will appear here." />
+        <EmptyState
+          title="No orders yet"
+          description="Orders you place will appear here."
+          action={
+            <Button asChild>
+              <Link to="/menu">Browse the menu</Link>
+            </Button>
+          }
+        />
       )}
 
       <ul className="space-y-2">
@@ -54,7 +68,7 @@ export default function OrdersHistoryPage() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="truncate font-mono text-xs text-muted-foreground">
-                    #{o._id.slice(-8)}
+                    #{o._id.slice(-6)}
                   </span>
                   <OrderStatusBadge status={o.orderStatus} />
                 </div>

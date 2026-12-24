@@ -18,9 +18,9 @@ export default function StatusBar() {
 
   const voiceColor =
     transcriptStatus === "listening"
-      ? "bg-green-500"
+      ? "bg-success"
       : transcriptStatus === "connecting" || transcriptStatus === "reconnecting"
-        ? "bg-yellow-500"
+        ? "bg-warning"
         : "bg-muted-foreground";
 
   const cartSyncLabel = sessionId
@@ -28,22 +28,22 @@ export default function StatusBar() {
       ? "syncing"
       : cartError
         ? "error"
-        : "polling"
+        : "up to date"
     : "idle";
 
   const cartColor = sessionId
     ? cartError
-      ? "bg-red-500"
+      ? "bg-destructive"
       : cartLoading
-        ? "bg-yellow-500"
-        : "bg-green-500"
+        ? "bg-warning"
+        : "bg-success"
     : "bg-muted-foreground";
 
   return (
     <footer className="border-t border-border bg-muted/30">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2 text-xs text-muted-foreground">
         <div className="flex items-center gap-2">
-          {dot(online ? "bg-green-500" : "bg-red-500")}
+          {dot(online ? "bg-success" : "bg-destructive")}
           <span>Network: {online ? "online" : "offline"}</span>
         </div>
 
@@ -60,11 +60,11 @@ export default function StatusBar() {
         <div className="flex items-center gap-2">
           {dot(
             sessionStatus === "ready"
-              ? "bg-green-500"
+              ? "bg-success"
               : sessionStatus === "creating"
-                ? "bg-yellow-500"
+                ? "bg-warning"
                 : sessionStatus === "error"
-                  ? "bg-red-500"
+                  ? "bg-destructive"
                   : "bg-muted-foreground",
           )}
           <span className="capitalize">Session: {sessionStatus}</span>

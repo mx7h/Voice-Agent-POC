@@ -3,15 +3,10 @@ import type { ElementType } from "react";
 import {
   Activity,
   AlertCircle,
-  BarChart3,
   CheckCircle2,
-  Clock,
   RefreshCcw,
   ShoppingCart,
   Timer,
-  Wrench,
-  Zap,
-  Cpu,
   User,
   Bot,
   Terminal,
@@ -32,18 +27,16 @@ import {
   formatNumber,
   formatTimeWithSeconds,
 } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import StatusBadge, { type Tone } from "@/components/common/StatusBadge";
+import ErrorState from "@/components/common/ErrorState";
+import Loading from "@/components/common/Loading";
 
-function getStatusClass(status?: string) {
-  if (status === "completed") {
-    return "bg-emerald-500/15 text-emerald-600";
-  }
-
-  if (status === "failed") {
-    return "bg-red-500/15 text-red-600";
-  }
-
-  return "bg-yellow-500/15 text-yellow-600";
-}
+const SESSION_TONE: Record<NonNullable<AnalyticsSession["status"]>, Tone> = {
+  active: "warning",
+  completed: "success",
+  failed: "danger",
+};
 
 type StatCardProps = {
   label: string;
@@ -52,23 +45,20 @@ type StatCardProps = {
   helper?: string;
 };
 
-function StatCard({ label, value, icon: Icon, helper }: StatCardProps) {
+function StatCard({ label, value, icon: Icon }: StatCardProps) {
   return (
-    <div className="min-h-[112px] rounded-xl border border-border bg-card p-5">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm leading-5 text-muted-foreground">{label}</p>
-
-        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      </div>
-
-      <p className="mt-4 text-2xl font-semibold tracking-tight">{value}</p>
-
-      {helper ? <p className="mt-1 text-xs text-muted-foreground">{helper}</p> : null}
+    <div className="rounded-xl border border-border bg-card p-4">
+      <dt className="flex items-start justify-between gap-3 text-sm text-muted-foreground">
+        {label}
+        <Icon aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+      </dt>
+      <dd className="mt-2 text-3xl font-semibold tracking-tight tabular-nums">{value}</dd>
     </div>
   );
 }
 
-function getStatCards(summary: AnalyticsSummary | null): StatCardProps[] {
+// The outcomes an operator checks first; everything else is supporting detail.
+function getHeadlineStats(summary: AnalyticsSummary | null): StatCardProps[] {
   const successRate =
     summary && summary.totalCalls > 0
       ? Math.round((summary.ordersPlaced / summary.totalCalls) * 100)
@@ -78,47 +68,56 @@ function getStatCards(summary: AnalyticsSummary | null): StatCardProps[] {
     { label: "Total calls", value: formatNumber(summary?.totalCalls), icon: Activity },
     { label: "Orders placed", value: formatNumber(summary?.ordersPlaced), icon: ShoppingCart },
     { label: "Success rate", value: `${successRate}%`, icon: CheckCircle2 },
-    { label: "Completed calls", value: formatNumber(summary?.completedCalls), icon: BarChart3 },
-    { label: "Total turns", value: formatNumber(summary?.totalTurns), icon: Clock },
-    { label: "Tool calls", value: formatNumber(summary?.totalToolCalls), icon: Wrench },
-    { label: "Cart updates", value: formatNumber(summary?.totalCartUpdates), icon: ShoppingCart },
     {
       label: "Avg call duration",
       value: formatDuration(summary?.averageDurationSeconds),
       icon: Timer,
     },
-    { label: "Total tokens", value: formatNumber(summary?.totalTokens), icon: Zap },
-    { label: "Prompt tokens", value: formatNumber(summary?.totalPromptTokens), icon: Cpu },
-    {
-      label: "Completion tokens",
-      value: formatNumber(summary?.totalCompletionTokens),
-      icon: Cpu,
-    },
-    {
-      label: "Avg tool latency",
-      value: formatMs(summary?.averageLatency),
-      icon: Timer,
-      helper: "Backend tool calls",
-    },
   ];
+}
+
+function getUsageStats(summary: AnalyticsSummary | null): [string, string][] {
+  return [
+    ["Completed calls", formatNumber(summary?.completedCalls)],
+    ["Total turns", formatNumber(summary?.totalTurns)],
+    ["Tool calls", formatNumber(summary?.totalToolCalls)],
+    ["Avg tool latency", formatMs(summary?.averageLatency)],
+    ["Cart updates", formatNumber(summary?.totalCartUpdates)],
+    ["Total tokens", formatNumber(summary?.totalTokens)],
+    ["Prompt tokens", formatNumber(summary?.totalPromptTokens)],
+    ["Completion tokens", formatNumber(summary?.totalCompletionTokens)],
+  ];
+}
+
+function MetricList({ metrics }: { metrics: [string, string][] }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+      {metrics.map(([label, value]) => (
+        <div key={label}>
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dd className="text-sm font-medium tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 // Order and error events share one layout and differ only in colour and wording.
 const OUTCOME_STYLES = {
   order: {
     icon: CheckCircle2,
-    iconWrap: "bg-emerald-500/15",
-    iconColor: "text-emerald-600",
-    box: "border-emerald-500/20 bg-emerald-500/10",
-    text: "text-emerald-700",
+    iconWrap: "bg-success/15",
+    iconColor: "text-success",
+    box: "border-success/20 bg-success/10",
+    text: "text-success",
     fallback: "Order placed successfully.",
   },
   error: {
     icon: AlertCircle,
-    iconWrap: "bg-red-500/15",
-    iconColor: "text-red-600",
-    box: "border-red-500/20 bg-red-500/10",
-    text: "text-red-700",
+    iconWrap: "bg-destructive/15",
+    iconColor: "text-destructive",
+    box: "border-destructive/20 bg-destructive/10",
+    text: "text-destructive",
     fallback: "Error occurred.",
   },
 } as const;
@@ -138,19 +137,15 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
             <span className="font-mono text-xs font-medium">{event.toolName || "tool"}</span>
 
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-muted-foreground">{formatMs(event.latencyMs)}</span>
+              <span className="text-xs text-muted-foreground">{formatMs(event.latencyMs)}</span>
 
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  success ? "bg-emerald-500/15 text-emerald-600" : "bg-red-500/15 text-red-600"
-                }`}
-              >
+              <StatusBadge tone={success ? "success" : "danger"}>
                 {success ? "success" : "failed"}
-              </span>
+              </StatusBadge>
             </div>
           </div>
 
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {formatTimeWithSeconds(event.createdAt)}
           </p>
         </div>
@@ -174,10 +169,10 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
           <p className={`text-sm font-medium ${style.text}`}>{event.text || style.fallback}</p>
 
           {event.toolName ? (
-            <p className="mt-1 font-mono text-[11px] text-muted-foreground">{event.toolName}</p>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">{event.toolName}</p>
           ) : null}
 
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {formatTimeWithSeconds(event.createdAt)}
           </p>
         </div>
@@ -207,11 +202,11 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
         }`}
       >
         <div className={`flex items-center gap-2 ${isUser ? "flex-row-reverse" : ""}`}>
-          <span className="text-[11px] font-medium capitalize text-muted-foreground">
+          <span className="text-xs font-medium capitalize text-muted-foreground">
             {event.role ?? "assistant"}
           </span>
 
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {formatTimeWithSeconds(event.createdAt)}
           </span>
         </div>
@@ -258,7 +253,7 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
     setShowTimeline(!showTimeline);
   };
 
-  const metrics = [
+  const metrics: [string, string][] = [
     ["Turns", formatNumber(session.totalTurns)],
     ["Tools", formatNumber(session.toolCalls)],
     ["Cart updates", formatNumber(session.cartUpdates)],
@@ -278,35 +273,26 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
     <div className="rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
+          <h3 className="font-semibold">
+            {formatDate(session.callStartedAt ?? session.createdAt)}
+          </h3>
           <p className="break-all font-mono text-xs text-muted-foreground">{session.sessionId}</p>
-
-          <p className="mt-1 text-sm text-muted-foreground">
-            Started {formatDate(session.callStartedAt ?? session.createdAt)}
-          </p>
         </div>
 
-        <span
-          className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${getStatusClass(
-            session.status,
-          )}`}
-        >
+        <StatusBadge tone={SESSION_TONE[session.status ?? "active"]}>
           {session.status ?? "active"}
-        </span>
+        </StatusBadge>
       </div>
 
-      <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        {metrics.map(([label, value]) => (
-          <div key={label} className="rounded-md bg-muted/40 p-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <p className="mt-1 font-medium">{value}</p>
-          </div>
-        ))}
+      <div className="mt-4">
+        <MetricList metrics={metrics} />
       </div>
 
-      <div className="mt-5 border-t border-border pt-4">
+      <div className="mt-4">
         <button
           type="button"
           onClick={toggleTimeline}
+          aria-expanded={showTimeline}
           className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2 hover:bg-muted/50"
         >
           <div className="text-left">
@@ -317,6 +303,7 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
           </div>
 
           <ChevronDown
+            aria-hidden
             className={`h-4 w-4 shrink-0 transition-transform ${showTimeline ? "rotate-180" : ""}`}
           />
         </button>
@@ -326,7 +313,9 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
             {timelineLoading && !detail ? (
               <p className="text-sm text-muted-foreground">Loading timeline...</p>
             ) : timelineError && !detail ? (
-              <p className="text-sm text-red-600">{timelineError}</p>
+              <p role="alert" className="text-sm text-destructive">
+                {timelineError}
+              </p>
             ) : timeline.length === 0 ? (
               <p className="text-sm text-muted-foreground">No events recorded.</p>
             ) : (
@@ -337,7 +326,7 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
       </div>
 
       {session.errors && session.errors.length > 0 && (
-        <div className="mt-4 rounded-md bg-red-500/10 p-3 text-xs text-red-600">
+        <div className="mt-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
           {session.errors[session.errors.length - 1]?.message ?? "Session error"}
         </div>
       )}
@@ -376,80 +365,49 @@ export default function AnalyticsPanel() {
     void loadAnalytics();
   }, []);
 
-  if (loading) {
-    return (
-      <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-        Loading analytics...
-      </div>
-    );
-  }
+  // A refresh keeps the current numbers on screen; only the first load replaces the panel.
+  if (loading && !summary) return <Loading label="Loading analytics..." />;
 
   if (error) {
     return (
-      <div className="rounded-lg border border-border bg-card p-6">
-        <div className="flex items-center gap-2 text-red-600">
-          <AlertCircle className="h-4 w-4" />
-          <p className="text-sm font-medium">Analytics error</p>
-        </div>
-
-        <p className="mt-2 text-sm text-muted-foreground">{error}</p>
-
-        <button
-          type="button"
-          onClick={() => void loadAnalytics()}
-          className="mt-4 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-        >
-          Retry
-        </button>
-      </div>
+      <ErrorState
+        title="Could not load analytics"
+        description={error}
+        onRetry={() => void loadAnalytics()}
+      />
     );
   }
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Overview</h2>
-          <p className="text-sm text-muted-foreground">
-            Voice session, timeline, tool-call, cart, order, and token analytics.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void loadAnalytics()}
-          className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
-        >
-          <RefreshCcw className="h-4 w-4" />
+        <h2 className="text-lg font-semibold">Overview</h2>
+        <Button variant="outline" onClick={() => void loadAnalytics()} disabled={loading}>
+          <RefreshCcw aria-hidden className={loading ? "motion-safe:animate-spin" : undefined} />
           Refresh
-        </button>
+        </Button>
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-        {getStatCards(summary).map((card) => (
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {getHeadlineStats(summary).map((card) => (
           <StatCard key={card.label} {...card} />
         ))}
+      </dl>
+
+      <div className="rounded-xl border border-border bg-card p-4">
+        <MetricList metrics={getUsageStats(summary)} />
       </div>
 
-      <div className="rounded-lg border border-border bg-card">
-        <div className="border-b border-border p-4">
-          <h2 className="text-lg font-semibold">Recent Sessions</h2>
+      <section className="space-y-3">
+        <h2 className="pt-2 text-lg font-semibold">Recent sessions</h2>
+        {sessions.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Latest voice ordering sessions from analytics collection.
+            No analytics sessions yet. Start a voice call and place an order to generate analytics.
           </p>
-        </div>
-
-        <div className="space-y-3 p-4">
-          {sessions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No analytics sessions yet. Start a voice call and place an order to generate
-              analytics.
-            </p>
-          ) : (
-            sessions.map((session) => <SessionCard key={session._id} session={session} />)
-          )}
-        </div>
-      </div>
+        ) : (
+          sessions.map((session) => <SessionCard key={session._id} session={session} />)
+        )}
+      </section>
     </div>
   );
 }
