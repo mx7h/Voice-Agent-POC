@@ -1,5 +1,6 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { TranscriptEntry } from "@/types";
+import { openRestaurant } from "./restaurantSlice";
 
 interface TranscriptState {
   entries: TranscriptEntry[];
@@ -22,6 +23,11 @@ const slice = createSlice({
     clearTranscript(state) {
       state.entries = [];
     },
+  },
+  extraReducers: (b) => {
+    b.addCase(openRestaurant.pending, (state) => {
+      state.entries = [];
+    });
   },
 });
 

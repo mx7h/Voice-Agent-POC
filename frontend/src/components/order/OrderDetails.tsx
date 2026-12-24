@@ -1,5 +1,5 @@
 import type { Order } from "@/types";
-import { formatCurrency, formatTime } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import OrderStatusBadge from "./OrderStatusBadge";
 
 export default function OrderDetails({ order }: { order: Order }) {
@@ -9,7 +9,10 @@ export default function OrderDetails({ order }: { order: Order }) {
         <div>
           <h2 className="text-xl font-semibold">Order #{order._id.slice(-6)}</h2>
 
-          <p className="mt-1 text-xs text-muted-foreground">Placed {formatTime(order.createdAt)}</p>
+          {order.restaurantName && <p className="mt-1 font-medium">{order.restaurantName}</p>}
+          <p className="mt-1 text-sm text-muted-foreground">
+            Placed {formatDate(order.createdAt)} for {order.customerName}
+          </p>
         </div>
 
         <OrderStatusBadge status={order.orderStatus} />

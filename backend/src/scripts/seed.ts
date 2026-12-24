@@ -1,204 +1,49 @@
 import "dotenv/config";
 
+import mongoose from "mongoose";
+
 import { connectDB } from "../config/mongodb.js";
 
-import { Restaurant } from "../models/restaurant.model.js";
 import { Menu } from "../models/menu.model.js";
+import { Restaurant } from "../models/restaurant.model.js";
 
+import { SEED_RESTAURANTS } from "./seed-data.js";
+
+/**
+ * Adds the sample restaurants and dishes, or updates them when they exist.
+ * Nothing is ever deleted, so it is safe to run again on a live database.
+ */
 async function seed() {
-  try {
-    await connectDB();
+  await connectDB();
 
-    console.log("Connected");
+  for (const { menu, ...details } of SEED_RESTAURANTS) {
+    // A restaurant created before slugs existed is recognised by its name and adopted.
+    const restaurant =
+      (await Restaurant.findOne({ slug: details.slug })) ??
+      (await Restaurant.findOne({ name: details.name, slug: { $exists: false } })) ??
+      new Restaurant();
 
-    await Restaurant.deleteMany({});
-    await Menu.deleteMany({});
+    restaurant.set(details);
+    await restaurant.save();
 
-    console.log("Old data deleted");
+    for (const dish of menu) {
+      const key = { restaurantId: restaurant._id, name: dish.name };
 
-    const restaurant = await Restaurant.create({
-      name: "Food Paradise",
-      address: "Hyderabad",
-      phone: "9876543210",
-      email: "orders@foodparadise.com",
-      openingHours: "10:00 AM - 11:00 PM",
-      timezone: "Asia/Kolkata",
-      isOpen: true,
-    });
+      const item = (await Menu.findOne(key)) ?? new Menu(key);
 
-    console.log("Restaurant created");
+      // `save` (unlike an update query) runs the hooks that normalise selection limits.
+      item.set(dish);
+      await item.save();
+    }
 
-    await Menu.insertMany([
-      {
-        restaurantId: restaurant._id,
-
-        name: "Margherita Pizza",
-
-        description: "Classic cheese pizza",
-
-        category: "Pizza",
-
-        basePrice: 299,
-
-        available: true,
-
-        preparationTime: 20,
-
-        keywords: ["pizza", "cheese", "veg", "italian"],
-
-        modifierGroups: [
-          {
-            name: "Size",
-
-            required: true,
-
-            multiple: false,
-
-            minSelection: 1,
-
-            maxSelection: 1,
-
-            options: [
-              {
-                name: "Small",
-                price: 0,
-              },
-              {
-                name: "Medium",
-                price: 80,
-              },
-              {
-                name: "Large",
-                price: 150,
-              },
-            ],
-          },
-          {
-            name: "Extra Toppings",
-
-            required: false,
-
-            multiple: true,
-
-            minSelection: 0,
-
-            maxSelection: 5,
-
-            options: [
-              {
-                name: "Extra Cheese",
-                price: 40,
-              },
-              {
-                name: "Olives",
-                price: 30,
-              },
-              {
-                name: "Jalapenos",
-                price: 30,
-              },
-            ],
-          },
-        ],
-      },
-      {
-        restaurantId: restaurant._id,
-
-        name: "Chicken Combo",
-
-        category: "Combos",
-
-        basePrice: 399,
-
-        available: true,
-
-        keywords: ["combo", "burger", "fries"],
-
-        modifierGroups: [
-          {
-            name: "Entree",
-
-            required: true,
-
-            multiple: false,
-
-            minSelection: 1,
-
-            maxSelection: 1,
-
-            options: [
-              {
-                name: "Burger",
-
-                price: 0,
-
-                modifierGroups: [
-                  {
-                    name: "Patty",
-
-                    required: true,
-
-                    multiple: false,
-
-                    minSelection: 1,
-
-                    maxSelection: 1,
-
-                    options: [
-                      {
-                        name: "Grilled Chicken",
-                        price: 0,
-                      },
-                      {
-                        name: "Crispy Chicken",
-                        price: 30,
-                      },
-                    ],
-                  },
-                ],
-              },
-              {
-                name: "Wrap",
-                price: 0,
-              },
-            ],
-          },
-          {
-            name: "Side",
-
-            required: true,
-
-            multiple: false,
-
-            minSelection: 1,
-
-            maxSelection: 1,
-
-            options: [
-              {
-                name: "Fries",
-                price: 0,
-              },
-              {
-                name: "Salad",
-                price: 20,
-              },
-            ],
-          },
-        ],
-      },
-    ]);
-
-    console.log("Menu seeded");
-
-    console.log("Database Seeded Successfully");
-
-    process.exit(0);
-  } catch (err) {
-    console.error(err);
-
-    process.exit(1);
+    console.log(`${restaurant.name}: ${menu.length} dishes`);
   }
 }
 
-void seed();
+seed()
+  .then(() => console.log("Database seeded successfully"))
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoose.disconnect());

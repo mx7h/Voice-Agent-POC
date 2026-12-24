@@ -194,10 +194,8 @@ LIVEKIT_API_SECRET=your_livekit_api_secret
 # Required in production: without it those routes answer 503.
 ADMIN_API_KEY=a_long_random_string
 
-# Optional: contact details attached to every order (the voice flow does not collect them yet)
-# DEFAULT_CUSTOMER_NAME=Mohit
-# DEFAULT_CUSTOMER_PHONE=1234567890
-# DEFAULT_CUSTOMER_EMAIL=mohit@example.com
+# Optional: voice calls that may start per hour, all visitors together (default 100)
+# MAX_CALLS_PER_HOUR=100
 ```
 
 ### Agent secrets
@@ -212,7 +210,9 @@ GROQ_API_KEY=your_groq_api_key
 DEEPGRAM_API_KEY=your_deepgram_api_key
 
 GROQ_MODEL=llama-3.1-8b-instant
-GROQ_TEMPERATURE=0.2
+
+# Optional: longest voice call, in minutes (default 10)
+# MAX_CALL_MINUTES=10
 ```
 
 LiveKit Cloud injects the agent connection credentials automatically during deployment.
@@ -221,11 +221,9 @@ LiveKit Cloud injects the agent connection credentials automatically during depl
 
 ```env
 VITE_API_URL=http://localhost:5000/api/v1
-
-# Optional, demo-grade: sent as x-admin-key so the analytics dashboard can read admin routes.
-# VITE_* values end up in the browser bundle, so do not reuse a real secret.
-# VITE_ADMIN_API_KEY=a_long_random_string
 ```
+
+The admin key is never part of the frontend: staff type it on the analytics page.
 
 The frontend receives both the LiveKit token and LiveKit URL from the backend token endpoint.
 
@@ -281,6 +279,8 @@ npm run agent:dev
 ```bash
 npm run seed
 ```
+
+This adds four sample restaurants with their menus. Running it again resets the sample restaurants and dishes to their original details; it never deletes anything.
 
 ### 7. Install frontend dependencies
 
@@ -353,9 +353,8 @@ GET /api/v1/livekit/token/:sessionId
 
 ```http
 GET /api/v1/restaurants
-GET /api/v1/menu
-GET /api/v1/menu/:menuId
-GET /api/v1/menu/search
+GET /api/v1/restaurants/:slugOrId
+GET /api/v1/restaurants/:slugOrId/menu
 ```
 
 ### Cart
@@ -382,7 +381,7 @@ PATCH /api/v1/orders/:orderId/status
 POST /api/v1/analytics/:sessionId/start
 POST /api/v1/analytics/:sessionId/turn
 POST /api/v1/analytics/:sessionId/end
-GET  /api/v1/analytics
+GET  /api/v1/analytics/sessions
 GET  /api/v1/analytics/summary
 GET  /api/v1/analytics/:sessionId
 ```

@@ -7,52 +7,43 @@ import EmptyState from "@/components/common/EmptyState";
 import ErrorState from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/button";
 import OrderStatusBadge from "@/components/order/OrderStatusBadge";
-import { formatCurrency, formatTime } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 
 export default function OrdersHistoryPage() {
   const dispatch = useAppDispatch();
-  const sessionId = useAppSelector((s) => s.session.sessionId);
-  const { list, loading, error } = useAppSelector((s) => s.order);
-
-  // Orders are listed per session; without one there is nothing to show.
-  const orders = sessionId ? list : [];
-  const settled = !sessionId || (!loading && !error);
+  const { list: orders, loading, error } = useAppSelector((s) => s.order);
 
   useEffect(() => {
-    if (sessionId) dispatch(fetchOrders(sessionId));
-  }, [sessionId, dispatch]);
+    void dispatch(fetchOrders());
+  }, [dispatch]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Your orders</h1>
-          <p className="text-sm text-muted-foreground">Orders from this session</p>
+          <p className="text-sm text-muted-foreground">Orders placed from this browser</p>
         </div>
-        <Button
-          variant="outline"
-          onClick={() => sessionId && dispatch(fetchOrders(sessionId))}
-          disabled={!sessionId || loading}
-        >
+        <Button variant="outline" onClick={() => void dispatch(fetchOrders())} disabled={loading}>
           Refresh
         </Button>
       </div>
 
-      {sessionId && loading && <Loading />}
-      {sessionId && error && !loading && (
+      {loading && <Loading />}
+      {error && !loading && (
         <ErrorState
           title="Could not load orders"
           description={error}
-          onRetry={() => void dispatch(fetchOrders(sessionId))}
+          onRetry={() => void dispatch(fetchOrders())}
         />
       )}
-      {settled && orders.length === 0 && (
+      {!loading && !error && orders.length === 0 && (
         <EmptyState
           title="No orders yet"
           description="Orders you place will appear here."
           action={
             <Button asChild>
-              <Link to="/menu">Browse the menu</Link>
+              <Link to="/">Choose a restaurant</Link>
             </Button>
           }
         />
@@ -72,10 +63,11 @@ export default function OrdersHistoryPage() {
                   </span>
                   <OrderStatusBadge status={o.orderStatus} />
                 </div>
+                {o.restaurantName && <p className="mt-1 font-medium">{o.restaurantName}</p>}
                 <p className="mt-1 text-sm">
                   {o.items.length} item{o.items.length === 1 ? "" : "s"}
                   {" · "}
-                  <span className="text-muted-foreground">{formatTime(o.createdAt)}</span>
+                  <span className="text-muted-foreground">{formatDate(o.createdAt)}</span>
                 </p>
               </div>
               <div className="text-right">

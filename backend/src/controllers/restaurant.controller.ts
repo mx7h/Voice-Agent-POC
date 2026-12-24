@@ -1,29 +1,44 @@
 import type { Request, Response } from "express";
 
-import { restaurantService } from "../services/index.js";
+import { menuService, restaurantService } from "../services/index.js";
 import { successResponse } from "../utils/api-response.js";
 
 export class RestaurantController {
   /**
-   * GET /api/v1/restaurant
+   * GET /api/v1/restaurants
    */
-  getRestaurant = async (_req: Request, res: Response) => {
-    const restaurant = await restaurantService.getRestaurant();
+  getRestaurants = async (_req: Request, res: Response) => {
+    const restaurants = await restaurantService.getRestaurants();
+
+    successResponse(res, restaurants, "Restaurants fetched successfully");
+  };
+
+  /**
+   * GET /api/v1/restaurants/:slugOrId
+   */
+  getRestaurant = async (req: Request, res: Response) => {
+    const restaurant = await restaurantService.getRestaurantBySlugOrId(
+      req.params.slugOrId as string,
+    );
 
     successResponse(res, restaurant, "Restaurant fetched successfully");
   };
 
   /**
-   * GET /api/v1/restaurant/:id
+   * GET /api/v1/restaurants/:slugOrId/menu  (available items)
    */
-  getRestaurantById = async (req: Request, res: Response) => {
-    const restaurant = await restaurantService.getRestaurantById(req.params.id as string);
+  getMenu = async (req: Request, res: Response) => {
+    const restaurant = await restaurantService.getRestaurantBySlugOrId(
+      req.params.slugOrId as string,
+    );
 
-    successResponse(res, restaurant, "Restaurant fetched successfully");
+    const menu = await menuService.getAvailableItems(String(restaurant._id));
+
+    successResponse(res, menu, "Menu fetched successfully");
   };
 
   /**
-   * PATCH /api/v1/restaurant/:id
+   * PATCH /api/v1/restaurants/:id
    */
   updateRestaurant = async (req: Request, res: Response) => {
     const restaurant = await restaurantService.updateRestaurant(req.params.id as string, req.body);
@@ -32,7 +47,7 @@ export class RestaurantController {
   };
 
   /**
-   * PATCH /api/v1/restaurant/:id/status
+   * PATCH /api/v1/restaurants/:id/status
    */
   updateRestaurantStatus = async (req: Request, res: Response) => {
     const restaurant = await restaurantService.updateRestaurantStatus(

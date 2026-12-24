@@ -36,10 +36,16 @@ export class OrderController {
   };
 
   /**
-   * GET /api/v1/orders/:id
+   * GET /api/v1/orders/:id?sessionId=...  (the guest who placed it)
+   * GET /api/v1/orders/:id                (admin only)
    */
   getOrder = async (req: Request, res: Response) => {
-    const order = await orderService.getOrder(req.params.id as string);
+    const id = req.params.id as string;
+    const sessionId = getSessionScope(req);
+
+    const order = sessionId
+      ? await orderService.getOrderForSession(id, sessionId)
+      : await orderService.getOrder(id);
 
     successResponse(res, order, "Order fetched successfully");
   };

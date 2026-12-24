@@ -10,8 +10,8 @@ export const orderApi = {
     const { data } = await api.get<Order[]>("/orders", { params: { sessionId } });
     return data;
   },
-  get: async (id: string): Promise<Order> => {
-    const { data } = await api.get<Order>(`/orders/${id}`);
+  get: async (id: string, sessionId: string): Promise<Order> => {
+    const { data } = await api.get<Order>(`/orders/${id}`, { params: { sessionId } });
     return data;
   },
 };

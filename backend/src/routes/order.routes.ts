@@ -7,8 +7,8 @@ import { requireAdmin } from "../middleware/admin.middleware.js";
 const router = Router();
 
 /**
- * Listing a single session's orders is public (the session id is the
- * caller's secret); listing every order requires the admin key.
+ * Reading a single session's orders is public (the session id is the caller's
+ * secret); reading any other order requires the admin key.
  */
 const sessionScopedOrAdmin = (req: Request, res: Response, next: NextFunction) =>
   getSessionScope(req) ? next() : requireAdmin(req, res, next);
@@ -20,7 +20,7 @@ router.post("/:sessionId", orderController.placeOrder);
 router.get("/", sessionScopedOrAdmin, orderController.getOrders);
 
 // GET /api/v1/orders/:id
-router.get("/:id", orderController.getOrder);
+router.get("/:id", sessionScopedOrAdmin, orderController.getOrder);
 
 // PATCH /api/v1/orders/:id/status
 router.patch("/:id/status", requireAdmin, orderController.updateOrderStatus);

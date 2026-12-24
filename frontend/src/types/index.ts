@@ -1,5 +1,9 @@
 export interface Restaurant {
   _id: string;
+  // Restaurants created before slugs existed have none; link with their id instead.
+  slug?: string;
+  cuisines?: string[];
+  image?: string;
   name: string;
   description?: string;
   phone: string;
@@ -76,7 +80,7 @@ export interface Order {
   orderNumber: string;
   customerName: string;
   customerPhone: string;
-  customerEmail: string;
+  restaurantName?: string;
   items: OrderItem[];
   subtotal: number;
   tax: number;

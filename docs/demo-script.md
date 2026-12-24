@@ -5,7 +5,8 @@
 Demonstrate the complete AI restaurant ordering workflow in approximately three to five minutes:
 
 ```text
-Voice input
+Choose a restaurant
+→ Voice input
 → Speech-to-text
 → LLM reasoning
 → Tool execution
@@ -19,7 +20,7 @@ Voice input
 
 ## 2. Suggested Demo Conversation
 
-Use an item that has required and optional modifiers.
+Open **Food Paradise** from the landing page. Use an item that has required and optional modifiers.
 
 Example:
 
@@ -57,6 +58,12 @@ Requests clear final confirmation.
 
 Customer:
 Yes, confirm the order.
+
+Agent:
+Asks the customer to fill in the name and phone form on the screen.
+
+Customer:
+Fills in the form and saves it.
 
 Agent:
 Confirms the successful order and gives the order number.

@@ -6,10 +6,10 @@ import { successResponse } from "../utils/api-response.js";
 
 export class SessionController {
   /**
-   * POST /api/v1/sessions
+   * POST /api/v1/sessions  { restaurantId }
    */
-  createSession = async (_req: Request, res: Response) => {
-    const session = await sessionService.createSession();
+  createSession = async (req: Request, res: Response) => {
+    const session = await sessionService.createSession(req.body?.restaurantId);
 
     successResponse(res, session, "Session created successfully", StatusCodes.CREATED);
   };
@@ -21,6 +21,18 @@ export class SessionController {
     const session = await sessionService.getSession(req.params.sessionId as string);
 
     successResponse(res, session, "Session fetched successfully");
+  };
+
+  /**
+   * PUT /api/v1/sessions/:sessionId/customer  { name, phone }
+   */
+  setCustomer = async (req: Request, res: Response) => {
+    const customer = await sessionService.setCustomer(
+      req.params.sessionId as string,
+      req.body ?? {},
+    );
+
+    successResponse(res, customer, "Customer details saved successfully");
   };
 
   /**

@@ -7,6 +7,10 @@ import {
 } from "@reduxjs/toolkit";
 import { sessionApi } from "@/api/session.api";
 import { isSessionNotFound } from "@/lib/errors";
+import { sessionStore } from "@/lib/storage";
+import type { Restaurant } from "@/types";
+import type { AppDispatch } from "../store";
+import { openRestaurant } from "./restaurantSlice";
 
 interface SessionState {
   sessionId: string | null;
@@ -22,9 +26,15 @@ const initialState: SessionState = {
 
 // The one place a session is created: reuses the stored session id, else asks the backend for one.
 export const ensureSession = createAsyncThunk("session/ensure", async (_: void, { getState }) => {
-  const existing = (getState() as { session: SessionState }).session.sessionId;
-  if (existing) return existing;
-  const { sessionId } = await sessionApi.create();
+  const { session, restaurant } = getState() as {
+    session: SessionState;
+    restaurant: { current: Restaurant | null };
+  };
+  if (session.sessionId) return session.sessionId;
+  if (!restaurant.current) throw new Error("Choose a restaurant first");
+
+  const { sessionId } = await sessionApi.create(restaurant.current._id);
+  sessionStore.set(restaurant.current._id, sessionId);
   return sessionId;
 });
 
@@ -44,6 +54,11 @@ const slice = createSlice({
     clearSession: () => initialState,
   },
   extraReducers: (b) => {
+    b.addCase(openRestaurant.pending, () => initialState);
+    b.addCase(openRestaurant.fulfilled, (s, a) => {
+      s.sessionId = a.payload.sessionId;
+      s.status = a.payload.sessionId ? "ready" : "idle";
+    });
     b.addCase(ensureSession.pending, (s) => {
       if (s.sessionId) return;
       s.status = "creating";
@@ -63,5 +78,19 @@ const slice = createSlice({
 });
 
 export const { setSessionError, clearSession } = slice.actions;
+
+// Runs a request that needs a session. When the remembered session has expired, starts a new one
+// and tries once more.
+export const withSession =
+  <T>(run: (sessionId: string) => Promise<T>) =>
+  async (dispatch: AppDispatch): Promise<T> => {
+    try {
+      return await run(await dispatch(ensureSession()).unwrap());
+    } catch (error) {
+      if (!isSessionNotFound(error)) throw error;
+      dispatch(clearSession());
+      return run(await dispatch(ensureSession()).unwrap());
+    }
+  };
 
 export default slice.reducer;

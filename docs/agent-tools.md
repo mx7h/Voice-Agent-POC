@@ -508,7 +508,7 @@ The function checks:
 - `confirmed` is exactly `true`
 - The cart is not empty
 - The restaurant is open
-- Customer details are present in `session.customer` (the POC fills them with a configured default, `DEFAULT_CUSTOMER_NAME` / `_PHONE` / `_EMAIL`)
+- The guest's name and phone are present in `session.customer`. If not, no order is placed: the agent publishes `{"type":"details_needed"}`, the browser opens the details form, and after saving it publishes `{"type":"details_saved"}`, upon which the agent continues with the order. The agent never asks for a phone number by voice
 - Order creation succeeds
 
 The empty-cart check, the order creation and the cart clearing happen under one session lock, so a repeated or concurrent `placeOrder` can create only one order.

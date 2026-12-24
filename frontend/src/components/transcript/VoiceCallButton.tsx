@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Mic, MicOff } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -8,10 +8,11 @@ import { analyticsApi } from "@/api/analytics.api";
 import { livekitApi } from "@/api/livekit.api";
 
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
-import { clearSession, ensureSession, setSessionError } from "@/redux/slices/sessionSlice";
+import { setSessionError, withSession } from "@/redux/slices/sessionSlice";
 import { fetchCart } from "@/redux/slices/cartSlice";
 import { appendEntry, clearTranscript, setStatus } from "@/redux/slices/transcriptSlice";
 import { getErrorMessage } from "@/lib/errors";
+import GuestDetailsDialog from "../order/GuestDetailsDialog";
 
 import type { LocalAudioTrack, RemoteTrack } from "livekit-client";
 import { createLocalAudioTrack, Room, RoomEvent, Track } from "livekit-client";
@@ -19,7 +20,8 @@ import { createLocalAudioTrack, Room, RoomEvent, Track } from "livekit-client";
 type AnalyticsEndStatus = "completed" | "failed";
 
 // JSON messages the voice agent pushes on the LiveKit data channel, topic "app".
-type AppMessage = { type: "cart_updated" } | { type: "order_placed"; orderId: string };
+type AppMessage =
+  { type: "cart_updated" } | { type: "details_needed" } | { type: "order_placed"; orderId: string };
 
 const APP_TOPIC = "app";
 const RECONNECT_TOAST_ID = "livekit-reconnect";
@@ -28,8 +30,8 @@ function parseAppMessage(payload: Uint8Array): AppMessage | null {
   try {
     const data = JSON.parse(new TextDecoder().decode(payload));
 
-    if (data?.type === "cart_updated") {
-      return { type: "cart_updated" };
+    if (data?.type === "cart_updated" || data?.type === "details_needed") {
+      return { type: data.type };
     }
 
     if (data?.type === "order_placed" && typeof data.orderId === "string") {
@@ -49,6 +51,9 @@ export default function VoiceCallButton() {
   const sessionId = useAppSelector((s) => s.session.sessionId);
   // One status drives the whole component: everything else is derived from it.
   const status = useAppSelector((s) => s.transcript.status);
+
+  const isOpen = useAppSelector((s) => s.restaurant.current?.isOpen ?? false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const connecting = status === "connecting";
   const reconnecting = status === "reconnecting";
@@ -149,11 +154,8 @@ export default function VoiceCallButton() {
         transcriptSegmentIdsRef.current.clear();
         dispatch(setStatus("idle"));
 
-        // Only a call that actually ran owns the session. Without one, or when it failed to
-        // start, the session and cart (e.g. created by adding menu items) are left alone.
+        // The session is kept: the cart built during the call must survive hanging up.
         if (voiceSessionId) {
-          if (analyticsStatus === "completed") dispatch(clearSession());
-
           try {
             await analyticsApi.end(voiceSessionId, analyticsStatus);
           } catch (error) {
@@ -256,16 +258,15 @@ export default function VoiceCallButton() {
       dispatch(clearTranscript());
       dispatch(setStatus("connecting"));
 
-      // Reuse the session created by adding menu items, if there is one.
-      const voiceSessionId = await dispatch(ensureSession()).unwrap();
+      const { voiceSessionId, token, url } = await dispatch(
+        withSession(async (id) => ({ voiceSessionId: id, ...(await livekitApi.getToken(id)) })),
+      );
 
       sessionIdRef.current = voiceSessionId;
 
       void analyticsApi.start(voiceSessionId).catch((error) => {
         console.warn("[ANALYTICS START ERROR]", error);
       });
-
-      const { token, url } = await livekitApi.getToken(voiceSessionId);
 
       const room = new Room({
         adaptiveStream: true,
@@ -319,7 +320,9 @@ export default function VoiceCallButton() {
         if (message?.type === "cart_updated") {
           void dispatch(fetchCart(voiceSessionId));
         } else if (message?.type === "order_placed") {
-          onOrderPlaced(message.orderId, voiceSessionId);
+          onOrderPlaced(message.orderId, voiceSessionId, { duringCall: true });
+        } else if (message?.type === "details_needed") {
+          setDetailsOpen(true);
         }
       });
 
@@ -362,6 +365,15 @@ export default function VoiceCallButton() {
     }
   };
 
+  // Tells the agent, which is waiting for the form, to go on with the order.
+  const onDetailsSaved = async () => {
+    setDetailsOpen(false);
+    await roomRef.current?.localParticipant.publishData(
+      new TextEncoder().encode(JSON.stringify({ type: "details_saved" })),
+      { reliable: true, topic: APP_TOPIC },
+    );
+  };
+
   const stop = async () => {
     await cleanupLiveKit("completed");
 
@@ -387,6 +399,10 @@ export default function VoiceCallButton() {
       return "Listening. Tap to stop";
     }
 
+    if (!isOpen) {
+      return "The restaurant is closed right now";
+    }
+
     return "Tap to talk to voice agent";
   };
 
@@ -395,11 +411,11 @@ export default function VoiceCallButton() {
       <button
         type="button"
         onClick={recording ? stop : start}
-        disabled={connecting}
+        disabled={connecting || (!recording && !isOpen)}
         className={`inline-flex h-16 w-16 items-center justify-center rounded-full transition ${
           recording
             ? "bg-destructive text-destructive-foreground motion-safe:animate-pulse"
-            : "bg-primary text-primary-foreground hover:opacity-90"
+            : "bg-brand text-brand-foreground hover:opacity-90"
         } disabled:cursor-not-allowed disabled:opacity-40`}
         aria-label={recording ? "Stop voice session" : "Start voice session"}
       >
@@ -415,6 +431,14 @@ export default function VoiceCallButton() {
       <p role="status" className="select-none text-center text-sm text-muted-foreground">
         {getStatusText()}
       </p>
+
+      <GuestDetailsDialog
+        sessionId={sessionId}
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        submitLabel="Save and continue"
+        onSaved={onDetailsSaved}
+      />
     </div>
   );
 }

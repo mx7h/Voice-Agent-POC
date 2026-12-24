@@ -1,15 +1,13 @@
 import { useMemo } from "react";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
-import { fetchMenu, setCategory, setQuery } from "@/redux/slices/menuSlice";
+import { setCategory, setQuery } from "@/redux/slices/menuSlice";
 import { Button } from "@/components/ui/button";
 import MenuItemCard from "./MenuItemCard";
-import Loading from "../common/Loading";
 import EmptyState from "../common/EmptyState";
-import ErrorState from "../common/ErrorState";
 
 export default function MenuList() {
   const dispatch = useAppDispatch();
-  const { items, selectedCategory, query, loading, error } = useAppSelector((s) => s.menu);
+  const { items, selectedCategory, query } = useAppSelector((s) => s.menu);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -20,15 +18,6 @@ export default function MenuList() {
     });
   }, [items, selectedCategory, query]);
 
-  if (loading && items.length === 0) return <Loading label="Loading menu..." />;
-  if (error && items.length === 0)
-    return (
-      <ErrorState
-        title="Could not load the menu"
-        description={error}
-        onRetry={() => void dispatch(fetchMenu())}
-      />
-    );
   if (items.length === 0)
     return <EmptyState title="No dishes yet" description="The menu is empty right now." />;
 

@@ -136,6 +136,8 @@ restaurants
 menus
 ```
 
+The seed adds four sample restaurants with their menus. Running it again resets those samples to their original details and never deletes anything.
+
 Orders and analytics are created during application use.
 
 ---
@@ -233,7 +235,6 @@ Agent secrets:
 ```env
 GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=llama-3.1-8b-instant
-GROQ_TEMPERATURE=0.2
 ```
 
 The selected model should support the tool-calling behavior required by the agent.
@@ -277,6 +278,9 @@ LIVEKIT_API_SECRET=your_livekit_api_secret
 # Required in production: protects analytics reads, the all-orders list,
 # order status updates and restaurant updates (they answer 503 without it)
 ADMIN_API_KEY=a_long_random_string
+
+# Optional: voice calls that may start per hour, all visitors together (default 100)
+# MAX_CALLS_PER_HOUR=100
 ```
 
 Render normally provides its own runtime port. The backend should read:
@@ -309,18 +313,25 @@ Test a health route if configured:
 curl https://voice-agent-poc-f2tv.onrender.com/api/v1/health
 ```
 
-Test session creation:
+Test the restaurant list (copy an `_id` for the next step):
 
 ```bash
-curl -X POST \
-  https://voice-agent-poc-f2tv.onrender.com/api/v1/sessions
+curl https://voice-agent-poc-f2tv.onrender.com/api/v1/restaurants
 ```
 
 Test menu retrieval:
 
 ```bash
-curl \
-  https://voice-agent-poc-f2tv.onrender.com/api/v1/menu
+curl https://voice-agent-poc-f2tv.onrender.com/api/v1/restaurants/food-paradise/menu
+```
+
+Test session creation:
+
+```bash
+curl -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"restaurantId":"RESTAURANT_ID"}' \
+  https://voice-agent-poc-f2tv.onrender.com/api/v1/sessions
 ```
 
 If the health route is mounted outside `/api/v1`, use the path defined in the final backend router.
@@ -374,9 +385,9 @@ Action: Rewrite
 This prevents `404` errors when refreshing routes such as:
 
 ```text
+/r/food-paradise
 /orders
 /analytics
-/menu
 ```
 
 ### 10.4 Update backend CORS
@@ -411,7 +422,6 @@ GROQ_API_KEY=your_groq_api_key
 DEEPGRAM_API_KEY=your_deepgram_api_key
 
 GROQ_MODEL=llama-3.1-8b-instant
-GROQ_TEMPERATURE=0.2
 ```
 
 Never commit this file.
@@ -488,12 +498,13 @@ REDIS_URL=...
 GROQ_API_KEY=...
 DEEPGRAM_API_KEY=...
 GROQ_MODEL=llama-3.1-8b-instant
-GROQ_TEMPERATURE=0.2
 ```
 
 ---
 
 ## 13. Deployment Order
+
+The backend, the frontend and the voice agent share the session format, the room names and the API paths. When one of those changes, release all three together; a mix of old and new versions cannot take orders.
 
 Use this order to reduce configuration problems:
 

@@ -18,8 +18,17 @@ const UPDATABLE_FIELDS = [
 ] as const satisfies readonly (keyof RestaurantUpdate)[];
 
 export class RestaurantService {
-  async getRestaurant() {
-    const restaurant = await restaurantRepository.getRestaurant();
+  async getRestaurants() {
+    return restaurantRepository.getRestaurants();
+  }
+
+  /**
+   * Links use the slug; restaurants without one are addressed by id.
+   */
+  async getRestaurantBySlugOrId(slugOrId: string) {
+    const restaurant =
+      (await restaurantRepository.getRestaurantBySlug(slugOrId)) ??
+      (isObjectIdString(slugOrId) ? await restaurantRepository.getRestaurantById(slugOrId) : null);
 
     if (!restaurant) {
       throw new ApiError(StatusCodes.NOT_FOUND, "Restaurant not found");
@@ -79,14 +88,17 @@ export class RestaurantService {
     return this.updateRestaurant(id, { isOpen });
   }
 
-  async checkRestaurantOpen() {
-    const restaurant = await this.getRestaurant();
+  /**
+   * The restaurant, or an error when it is not taking orders.
+   */
+  async requireOpenRestaurant(id: string) {
+    const restaurant = await this.getRestaurantById(id);
 
     if (!restaurant.isOpen) {
       throw new ApiError(StatusCodes.BAD_REQUEST, "Restaurant is currently closed");
     }
 
-    return true;
+    return restaurant;
   }
 
   private assertId(id: string) {

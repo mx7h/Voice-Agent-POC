@@ -11,8 +11,15 @@ export interface RestaurantUpdate {
 }
 
 export class RestaurantRepository {
-  async getRestaurant() {
-    return Restaurant.findOne().lean();
+  /**
+   * Every restaurant, open ones first
+   */
+  async getRestaurants() {
+    return Restaurant.find().sort({ isOpen: -1, name: 1 }).lean();
+  }
+
+  async getRestaurantBySlug(slug: string) {
+    return Restaurant.findOne({ slug: slug.toLowerCase() }).lean();
   }
 
   async getRestaurantById(id: string) {

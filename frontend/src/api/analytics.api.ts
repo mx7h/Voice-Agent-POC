@@ -1,4 +1,7 @@
 import { api } from "./axios";
+import { adminKeyStore } from "@/lib/storage";
+
+const asAdmin = () => ({ headers: { "x-admin-key": adminKeyStore.get() } });
 
 export type AnalyticsSummary = {
   totalCalls: number;
@@ -78,17 +81,17 @@ export type AnalyticsSessionDetail = AnalyticsSession & {
 
 export const analyticsApi = {
   getSummary: async (): Promise<AnalyticsSummary> => {
-    const { data } = await api.get<AnalyticsSummary>("/analytics/summary");
+    const { data } = await api.get<AnalyticsSummary>("/analytics/summary", asAdmin());
     return data;
   },
 
   getSessions: async (): Promise<AnalyticsSession[]> => {
-    const { data } = await api.get<AnalyticsSession[]>("/analytics/sessions");
+    const { data } = await api.get<AnalyticsSession[]>("/analytics/sessions", asAdmin());
     return data;
   },
 
   getSession: async (sessionId: string): Promise<AnalyticsSessionDetail> => {
-    const { data } = await api.get<AnalyticsSessionDetail>(`/analytics/${sessionId}`);
+    const { data } = await api.get<AnalyticsSessionDetail>(`/analytics/${sessionId}`, asAdmin());
     return data;
   },
 

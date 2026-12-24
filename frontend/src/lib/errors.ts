@@ -10,4 +10,6 @@ const messageOf = (error: unknown): string | undefined =>
 
 export const getErrorMessage = (error: unknown, fallback: string) => messageOf(error) || fallback;
 
+export const isAdminKeyRequired = (error: unknown) => messageOf(error) === "Admin key required";
+
 export const isSessionNotFound = (error: unknown) => messageOf(error) === SESSION_NOT_FOUND;

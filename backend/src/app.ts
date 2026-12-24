@@ -6,6 +6,9 @@ import routes from "./routes/index.js";
 
 const app = express();
 
+// Render puts one proxy in front of the app; needed for the real visitor address.
+app.set("trust proxy", 1);
+
 // Middlewares
 const clientUrl = process.env.CLIENT_URL || "http://localhost:8080";
 

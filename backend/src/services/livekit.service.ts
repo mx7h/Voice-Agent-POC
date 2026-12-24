@@ -2,18 +2,20 @@ import { randomUUID } from "crypto";
 import { StatusCodes } from "http-status-codes";
 import { AccessToken } from "livekit-server-sdk";
 
-import { sessionService } from "./index.js";
+import { restaurantService, sessionService } from "./index.js";
 
 import { ApiError } from "../utils/api-error.js";
+import { createCallRoomName } from "../utils/call-room.js";
 
 const TOKEN_TTL = "15m";
 
 export class LiveKitService {
   /**
-   * Token to join the voice room of an existing ordering session.
+   * Token for a new voice call of an existing ordering session.
    *
    * - The session must exist: random room names cannot be used to start agent
    *   jobs (which cost STT / LLM / TTS credit).
+   * - The restaurant must be open: the agent could not place an order otherwise.
    * - Every token gets its own identity, so a second client can never kick the
    *   first one out of the call by reusing its identity.
    */
@@ -25,7 +27,10 @@ export class LiveKitService {
       throw new ApiError(StatusCodes.INTERNAL_SERVER_ERROR, "LiveKit is not configured");
     }
 
-    await sessionService.getSession(sessionId);
+    const { restaurantId } = await sessionService.getSession(sessionId);
+    await restaurantService.requireOpenRestaurant(restaurantId);
+
+    const room = createCallRoomName(sessionId);
 
     const token = new AccessToken(apiKey, apiSecret, {
       identity: `caller-${randomUUID()}`,
@@ -34,7 +39,7 @@ export class LiveKitService {
 
     token.addGrant({
       roomJoin: true,
-      room: sessionId,
+      room,
       canPublish: true,
       canPublishData: true,
       canSubscribe: true,
@@ -43,7 +48,7 @@ export class LiveKitService {
     return {
       token: await token.toJwt(),
       url: process.env.LIVEKIT_URL,
-      room: sessionId,
+      room,
     };
   }
 }

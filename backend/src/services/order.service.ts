@@ -10,6 +10,16 @@ import { ApiError } from "../utils/api-error.js";
 import { createEmptyCart } from "../utils/cart.js";
 import { isObjectIdString } from "../utils/object-id.js";
 
+/**
+ * Thrown when the guest has not filled in the details form yet. REST turns it
+ * into a 400; the voice agent opens the form on the customer's screen.
+ */
+export class CustomerDetailsRequiredError extends ApiError {
+  constructor() {
+    super(StatusCodes.BAD_REQUEST, "Name and phone number are required to place the order");
+  }
+}
+
 export class OrderService {
   /**
    * Place Order
@@ -19,8 +29,8 @@ export class OrderService {
    * same time) can only ever create one order for one cart.
    */
   async placeOrder(sessionId: string) {
-    // Restaurant should be open
-    await restaurantService.checkRestaurantOpen();
+    const { restaurantId } = await sessionService.getSession(sessionId);
+    const restaurant = await restaurantService.requireOpenRestaurant(restaurantId);
 
     const order = await sessionService.mutate(sessionId, async (session) => {
       const { cart, customer } = session;
@@ -29,16 +39,17 @@ export class OrderService {
         throw new ApiError(StatusCodes.BAD_REQUEST, "Cart is empty");
       }
 
-      if (!customer?.name || !customer.phone || !customer.email) {
-        throw new ApiError(StatusCodes.BAD_REQUEST, "Customer details are incomplete");
+      if (!customer?.name || !customer.phone) {
+        throw new CustomerDetailsRequiredError();
       }
 
       const created = await orderRepository.createOrder({
         sessionId,
+        restaurantId,
+        restaurantName: restaurant.name,
         orderNumber: this.generateOrderNumber(),
         customerName: customer.name,
         customerPhone: customer.phone,
-        customerEmail: customer.email,
         items: cart.items,
         subtotal: cart.subtotal,
         tax: cart.tax,
@@ -75,6 +86,21 @@ export class OrderService {
     const order = await orderRepository.getOrderById(orderId);
 
     if (!order) {
+      throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
+    }
+
+    return order;
+  }
+
+  /**
+   * An order as seen by the guest who placed it. Orders carry a name and phone
+   * number, so knowing the order id alone is not enough: any other caller gets
+   * the same "not found" as for an id that does not exist.
+   */
+  async getOrderForSession(orderId: string, sessionId: string) {
+    const order = await this.getOrder(orderId);
+
+    if (order.sessionId !== sessionId) {
       throw new ApiError(StatusCodes.NOT_FOUND, "Order not found");
     }
 

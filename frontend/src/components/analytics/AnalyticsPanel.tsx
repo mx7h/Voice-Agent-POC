@@ -31,6 +31,8 @@ import { Button } from "@/components/ui/button";
 import StatusBadge, { type Tone } from "@/components/common/StatusBadge";
 import ErrorState from "@/components/common/ErrorState";
 import Loading from "@/components/common/Loading";
+import { isAdminKeyRequired } from "@/lib/errors";
+import AdminKeyForm from "./AdminKeyForm";
 
 const SESSION_TONE: Record<NonNullable<AnalyticsSession["status"]>, Tone> = {
   active: "warning",
@@ -339,6 +341,7 @@ export default function AnalyticsPanel() {
   const [sessions, setSessions] = useState<AnalyticsSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [needsKey, setNeedsKey] = useState(false);
 
   const loadAnalytics = async () => {
     try {
@@ -352,7 +355,13 @@ export default function AnalyticsPanel() {
 
       setSummary(summaryData);
       setSessions(sessionsData);
+      setNeedsKey(false);
     } catch (err) {
+      if (isAdminKeyRequired(err)) {
+        setNeedsKey(true);
+        return;
+      }
+
       console.error("[ANALYTICS LOAD ERROR]", err);
 
       setError(err instanceof Error ? err.message : "Failed to load analytics");
@@ -367,6 +376,8 @@ export default function AnalyticsPanel() {
 
   // A refresh keeps the current numbers on screen; only the first load replaces the panel.
   if (loading && !summary) return <Loading label="Loading analytics..." />;
+
+  if (needsKey) return <AdminKeyForm onSubmit={() => void loadAnalytics()} />;
 
   if (error) {
     return (

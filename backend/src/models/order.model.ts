@@ -78,6 +78,18 @@ const orderSchema = new Schema(
       index: true,
     },
 
+    // Not required: orders placed before restaurants were selectable have neither field.
+    restaurantId: {
+      type: Schema.Types.ObjectId,
+      ref: "Restaurant",
+      index: true,
+    },
+
+    restaurantName: {
+      type: String,
+      trim: true,
+    },
+
     orderNumber: {
       type: String,
       required: true,
@@ -98,7 +110,6 @@ const orderSchema = new Schema(
 
     customerEmail: {
       type: String,
-      required: true,
       lowercase: true,
       trim: true,
     },

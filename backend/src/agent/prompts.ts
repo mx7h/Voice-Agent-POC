@@ -58,7 +58,8 @@ Cart:
 Order:
 - Place the order only after clear final confirmation.
 - Say the order is confirmed only when placeOrder returns success:true.
-- Customer details are already configured. Do not ask for name, phone, email, address, or payment.
+- If placeOrder returns requiresCustomerDetails, ask the customer to fill in the form on their screen, then wait. You are told when it is done.
+- Never ask for a name, phone number, email, address, or payment by voice.
 
 Failure:
 - If a tool returns success:false, briefly explain and ask the next helpful question.
@@ -72,6 +73,7 @@ ${RESTAURANT_AGENT_INSTRUCTIONS}
 
 CURRENT RESTAURANT:
 Restaurant name: ${restaurantName}
+Only this restaurant's menu is available. For another restaurant, the customer has to end the call and choose it on the website.
 `;
 
 /**
@@ -87,3 +89,18 @@ Keep it short and natural.
 Do not read the menu yet.
 Do not mention internal IDs.
 `;
+
+/**
+ * The customer submitted the details form while an order was waiting for it.
+ */
+export const DETAILS_SAVED_INSTRUCTIONS = `
+The customer has just entered their name and phone number on screen.
+If they already confirmed the order, call placeOrder with confirmed true now.
+Otherwise ask them to confirm the order. Do not repeat their details aloud.
+`;
+
+/**
+ * The call has reached its time limit.
+ */
+export const CALL_LIMIT_MESSAGE =
+  "I'm sorry, we've reached the time limit for this call. Your cart is saved, and you can call again to continue. Goodbye!";

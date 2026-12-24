@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useAppSelector } from "@/redux/hooks";
 import { useOnline } from "@/hooks/useOnline";
 
@@ -73,6 +74,10 @@ export default function StatusBar() {
         <div className="ml-auto font-mono text-[11px]">
           ID: {sessionId ? `${sessionId.slice(0, 12)}…` : "—"}
         </div>
+
+        <Link to="/analytics" className="hover:underline">
+          Staff analytics
+        </Link>
       </div>
     </footer>
   );

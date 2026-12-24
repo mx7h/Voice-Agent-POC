@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { orderApi } from "@/api/order.api";
+import { orderStore } from "@/lib/storage";
 import type { Order } from "@/types";
 
 interface OrderState {
@@ -14,10 +15,21 @@ const initialState: OrderState = { current: null, list: [], loading: false, erro
 export const placeOrder = createAsyncThunk("order/place", async (sessionId: string) =>
   orderApi.place(sessionId),
 );
-export const fetchOrders = createAsyncThunk("order/list", async (sessionId: string) =>
-  orderApi.listBySession(sessionId),
-);
-export const fetchOrder = createAsyncThunk("order/get", async (id: string) => orderApi.get(id));
+
+const MAX_SESSIONS = 20;
+
+// Every order placed from this browser, at any restaurant, newest first.
+export const fetchOrders = createAsyncThunk("order/list", async () => {
+  const sessionIds = [...new Set(Object.values(orderStore.all()))].slice(-MAX_SESSIONS);
+  const lists = await Promise.all(sessionIds.map(orderApi.listBySession));
+  return lists.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+});
+
+export const fetchOrder = createAsyncThunk("order/get", async (id: string) => {
+  const sessionId = orderStore.all()[id];
+  if (!sessionId) throw new Error("Open this order in the browser it was placed from.");
+  return orderApi.get(id, sessionId);
+});
 
 const slice = createSlice({
   name: "order",

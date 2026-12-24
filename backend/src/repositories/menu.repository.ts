@@ -4,25 +4,26 @@ import { escapeRegex } from "../utils/escape-regex.js";
 
 export class MenuRepository {
   /**
-   * Get all available menu items
+   * Get all available menu items of one restaurant
    */
-  async getAvailableItems() {
-    return Menu.find({ available: true }).lean();
+  async getAvailableItems(restaurantId: string) {
+    return Menu.find({ restaurantId, available: true }).lean();
   }
 
   /**
-   * Get menu item by Mongo ID
+   * Get a menu item, only if it belongs to the restaurant
    */
-  async getMenuById(id: string) {
-    return Menu.findById(id).lean();
+  async getMenuItem(restaurantId: string, id: string) {
+    return Menu.findOne({ _id: id, restaurantId }).lean();
   }
 
   /**
-   * Available items whose name contains the given text (literal match,
-   * case-insensitive).
+   * Available items of one restaurant whose name contains the given text
+   * (literal match, case-insensitive).
    */
-  async findMenusByName(name: string, limit = 5) {
+  async findMenusByName(restaurantId: string, name: string, limit = 5) {
     return Menu.find({
+      restaurantId,
       name: { $regex: escapeRegex(name.trim()), $options: "i" },
       available: true,
     })
@@ -31,23 +32,14 @@ export class MenuRepository {
   }
 
   /**
-   * Search menu by text
+   * Search one restaurant's menu by text
    */
-  async searchMenu(query: string) {
+  async searchMenu(restaurantId: string, query: string) {
     return Menu.find({
       $text: {
         $search: query,
       },
-      available: true,
-    }).lean();
-  }
-
-  /**
-   * Get menu by category
-   */
-  async getMenuByCategory(category: string) {
-    return Menu.find({
-      category,
+      restaurantId,
       available: true,
     }).lean();
   }

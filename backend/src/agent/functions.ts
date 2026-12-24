@@ -1,6 +1,7 @@
 import { analyticsService, cartService, menuService, orderService } from "../services/index.js";
 import { CartItemNotFoundError } from "../services/cart.service.js";
 import { MissingModifiersError } from "../services/menu.service.js";
+import { CustomerDetailsRequiredError } from "../services/order.service.js";
 
 import type { Cart, MenuItemLike, ModifierGroup, RequestedModifier } from "../types/domain.js";
 import { ApiError } from "../utils/api-error.js";
@@ -11,10 +12,12 @@ import { isObjectIdString } from "../utils/object-id.js";
  * data channel (topic `app`) so the UI can refresh immediately.
  */
 export type AgentClientMessage =
-  { type: "cart_updated" } | { type: "order_placed"; orderId: string };
+  { type: "cart_updated" } | { type: "order_placed"; orderId: string } | { type: "details_needed" };
 
 export interface AgentFunctionContext {
   sessionId: string;
+  /** The only restaurant whose menu this call can see. */
+  restaurantId: string;
   notifyClient?: (message: AgentClientMessage) => void;
 }
 
@@ -118,9 +121,13 @@ export class AgentFunctions {
     return this.context.sessionId;
   }
 
+  private get restaurantId() {
+    return this.context.restaurantId;
+  }
+
   async listMenu(): Promise<AgentToolResult> {
     return this.run("listMenu", async () => {
-      const items = await menuService.getAvailableItems();
+      const items = await menuService.getAvailableItems(this.restaurantId);
 
       return { success: true, items: formatMenuSummaries(items) };
     });
@@ -139,8 +146,8 @@ export class AgentFunctions {
 
       const item = (
         isObjectIdString(value)
-          ? await menuService.getMenuById(value)
-          : await menuService.findMenuByName(value)
+          ? await menuService.getMenuItem(this.restaurantId, value)
+          : await menuService.findMenuByName(this.restaurantId, value)
       ) as MenuItemLike;
 
       if (item.available !== true) {
@@ -162,7 +169,7 @@ export class AgentFunctions {
 
   async searchMenu(query: string): Promise<AgentToolResult> {
     return this.run("searchMenu", async () => {
-      const items = await menuService.searchMenu(query);
+      const items = await menuService.searchMenu(this.restaurantId, query);
 
       return { success: true, items: formatMenuSummaries(items) };
     });
@@ -254,19 +261,35 @@ export class AgentFunctions {
         };
       }
 
-      const order = await orderService.placeOrder(this.sessionId);
+      try {
+        const order = await orderService.placeOrder(this.sessionId);
 
-      this.notifyClient({
-        type: "order_placed",
-        orderId: String(order._id),
-      });
+        this.notifyClient({
+          type: "order_placed",
+          orderId: String(order._id),
+        });
 
-      return {
-        success: true,
-        message: "The order was placed successfully.",
-        orderNumber: order.orderNumber,
-        total: toNumber(order.total),
-      };
+        return {
+          success: true,
+          message: "The order was placed successfully.",
+          orderNumber: order.orderNumber,
+          total: toNumber(order.total),
+        };
+      } catch (error) {
+        // Not a failure: the guest types their details on screen, speech is unreliable for them.
+        if (error instanceof CustomerDetailsRequiredError) {
+          this.notifyClient({ type: "details_needed" });
+
+          return {
+            success: false,
+            requiresCustomerDetails: true,
+            message:
+              "A form is now open on the customer's screen. Ask them to enter their name and phone number there, then wait.",
+          };
+        }
+
+        throw error;
+      }
     });
   }
 

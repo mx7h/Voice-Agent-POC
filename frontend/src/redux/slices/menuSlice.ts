@@ -1,24 +1,14 @@
-import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
-import { menuApi } from "@/api/menu.api";
+import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { openRestaurant } from "./restaurantSlice";
 import type { MenuItem } from "@/types";
 
 interface MenuState {
   items: MenuItem[];
   selectedCategory: string | null;
   query: string;
-  loading: boolean;
-  error: string | null;
 }
 
-const initialState: MenuState = {
-  items: [],
-  selectedCategory: null,
-  query: "",
-  loading: false,
-  error: null,
-};
-
-export const fetchMenu = createAsyncThunk("menu/list", async () => menuApi.list());
+const initialState: MenuState = { items: [], selectedCategory: null, query: "" };
 
 const slice = createSlice({
   name: "menu",
@@ -32,17 +22,9 @@ const slice = createSlice({
     },
   },
   extraReducers: (b) => {
-    b.addCase(fetchMenu.pending, (s) => {
-      s.loading = true;
-      s.error = null;
-    });
-    b.addCase(fetchMenu.fulfilled, (s, a) => {
-      s.loading = false;
-      s.items = a.payload;
-    });
-    b.addCase(fetchMenu.rejected, (s, a) => {
-      s.loading = false;
-      s.error = a.error.message ?? "Failed to load menu";
+    b.addCase(openRestaurant.pending, () => initialState);
+    b.addCase(openRestaurant.fulfilled, (s, a) => {
+      s.items = a.payload.menu;
     });
   },
 });

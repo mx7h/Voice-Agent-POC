@@ -1,41 +1,49 @@
-import { useRef, useState } from "react";
-import toast from "react-hot-toast";
+import { useState } from "react";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { placeOrder } from "@/redux/slices/orderSlice";
 import { useOrderPlaced } from "@/hooks/useOrderPlaced";
-import { getErrorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
+import GuestDetailsDialog from "../order/GuestDetailsDialog";
 
 export default function PlaceOrderButton() {
   const dispatch = useAppDispatch();
   const onOrderPlaced = useOrderPlaced();
   const sessionId = useAppSelector((s) => s.session.sessionId);
-  const cart = useAppSelector((s) => s.cart.cart);
-  const placing = useAppSelector((s) => s.order.loading);
-  const inFlightRef = useRef(false);
-  // Separate from `placing`, which is also true while orders are being fetched.
-  const [submitting, setSubmitting] = useState(false);
-  const disabled = !sessionId || !cart || cart.items.length === 0 || placing;
+  const hasItems = useAppSelector((s) => !!s.cart.cart?.items.length);
+  const isOpen = useAppSelector((s) => s.restaurant.current?.isOpen ?? false);
+  const inCall = useAppSelector((s) => s.transcript.status !== "idle");
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
-  const onPlace = async () => {
-    // `placing` only updates after a re-render, so a fast double click needs the ref as well.
-    if (!sessionId || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setSubmitting(true);
-    try {
-      const order = await dispatch(placeOrder(sessionId)).unwrap();
-      onOrderPlaced(order._id, sessionId);
-    } catch (e) {
-      toast.error(getErrorMessage(e, "Order failed"));
-    } finally {
-      inFlightRef.current = false;
-      setSubmitting(false);
-    }
+  // The dialog blocks a second submit, and shows the message if this throws.
+  const onSaved = async () => {
+    if (!sessionId) return;
+    const order = await dispatch(placeOrder(sessionId)).unwrap();
+    setDetailsOpen(false);
+    onOrderPlaced(order._id, sessionId, { duringCall: inCall });
   };
 
   return (
-    <Button size="lg" className="w-full" onClick={onPlace} disabled={disabled}>
-      {submitting ? "Placing order..." : "Place order"}
-    </Button>
+    <>
+      <Button
+        size="lg"
+        className="w-full"
+        onClick={() => setDetailsOpen(true)}
+        disabled={!sessionId || !hasItems || !isOpen}
+      >
+        Place order
+      </Button>
+      {!isOpen && (
+        <p className="mt-2 text-center text-sm text-muted-foreground">
+          The restaurant is closed. Your cart is kept for now.
+        </p>
+      )}
+      <GuestDetailsDialog
+        sessionId={sessionId}
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        submitLabel="Place order"
+        onSaved={onSaved}
+      />
+    </>
   );
 }

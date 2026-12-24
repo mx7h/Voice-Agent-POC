@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { createElement, useMemo } from "react";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { setCategory } from "@/redux/slices/menuSlice";
 import { Button } from "@/components/ui/button";
+import { foodIcon } from "@/lib/food-icons";
 
 export default function MenuCategories() {
   const dispatch = useAppDispatch();
@@ -27,6 +28,7 @@ export default function MenuCategories() {
           className="rounded-full text-sm"
           onClick={() => dispatch(setCategory(category))}
         >
+          {category && createElement(foodIcon(category), { "aria-hidden": true })}
           {category ?? "All"}
         </Button>
       ))}

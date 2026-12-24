@@ -77,13 +77,21 @@ export class AnalyticsService {
     }
   }
 
-  async startSession(sessionId: string) {
+  async startSession(sessionId: string, restaurantId?: string) {
     await this.write("START", sessionId, {
+      ...(restaurantId ? { $set: { restaurantId: new Types.ObjectId(restaurantId) } } : {}),
       $setOnInsert: {
         callStartedAt: new Date(),
         status: "active",
       },
     });
+
+    // A session can have several calls. Restart the clock when the previous one has ended, so
+    // the time between calls is not counted as talking.
+    await Analytics.updateOne(
+      { sessionId, callEndedAt: { $ne: null } },
+      { $set: { callStartedAt: new Date(), callEndedAt: null, status: "active" } },
+    ).catch((error) => console.warn("[ANALYTICS RESTART ERROR]", { sessionId, error }));
   }
 
   /**
@@ -198,22 +206,23 @@ export class AnalyticsService {
   }
 
   async endSession(sessionId: string, status: AnalyticsStatus = "completed") {
-    const existing = await Analytics.findOne({ sessionId }, { callStartedAt: 1 })
+    const existing = await Analytics.findOne({ sessionId }, { callStartedAt: 1, callEndedAt: 1 })
       .lean()
       .catch(() => null);
 
     const endedAt = new Date();
 
-    const durationSeconds = existing?.callStartedAt
-      ? Math.round((endedAt.getTime() - existing.callStartedAt.getTime()) / 1000)
-      : 0;
+    const callSeconds =
+      existing?.callStartedAt && !existing.callEndedAt
+        ? Math.round((endedAt.getTime() - existing.callStartedAt.getTime()) / 1000)
+        : 0;
 
     await this.write("END", sessionId, {
       $set: {
         callEndedAt: endedAt,
-        durationSeconds,
         status,
       },
+      $inc: { durationSeconds: callSeconds },
     });
   }
 

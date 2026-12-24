@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import { cartApi } from "@/api/cart.api";
+import { openRestaurant } from "./restaurantSlice";
 import { clearSession, isSessionExpired } from "./sessionSlice";
 import type { Cart, ModifierSelection } from "@/types";
 
@@ -66,6 +67,7 @@ const slice = createSlice({
     b.addCase(clearSession, (s) => {
       s.cart = null;
     });
+    b.addCase(openRestaurant.pending, () => initialState);
     b.addMatcher(isSessionExpired, (s) => {
       s.cart = null;
     });

@@ -34,14 +34,16 @@ export interface Cart {
 export interface Customer {
   name: string;
   phone: string;
-  email: string;
 }
 
 export type SessionState = "active" | "order_placed";
 
 export interface Session {
   sessionId: string;
-  customer: Customer;
+  /** The restaurant this session orders from. Fixed for the whole session. */
+  restaurantId: string;
+  /** Null until the guest fills in the details form. */
+  customer: Customer | null;
   cart: Cart;
   currentState: SessionState;
   createdAt: number;

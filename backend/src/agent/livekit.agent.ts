@@ -3,15 +3,22 @@ import "dotenv/config";
 import { defineAgent, voice } from "@livekit/agents";
 import * as openai from "@livekit/agents-plugin-openai";
 import * as deepgram from "@livekit/agents-plugin-deepgram";
+import { RoomEvent } from "@livekit/rtc-node";
 
 import { connectDB } from "../config/mongodb.js";
 import { connectRedis } from "../config/redis.js";
 
-import { buildAgentInstructions, buildGreetingInstructions } from "./prompts.js";
+import {
+  buildAgentInstructions,
+  buildGreetingInstructions,
+  CALL_LIMIT_MESSAGE,
+  DETAILS_SAVED_INSTRUCTIONS,
+} from "./prompts.js";
 import { AgentFunctions, type AgentClientMessage } from "./functions.js";
 import { createAgentTools } from "./tools.js";
 
-import { analyticsService, restaurantService } from "../services/index.js";
+import { analyticsService, restaurantService, sessionService } from "../services/index.js";
+import { sessionIdFromRoomName } from "../utils/call-room.js";
 
 /**
  * LiveKit agent workers run separately from the Express server, so MongoDB
@@ -21,15 +28,23 @@ import { analyticsService, restaurantService } from "../services/index.js";
  */
 const connectBackends = () => Promise.all([connectDB(), connectRedis()]);
 
-const loadRestaurantName = async () => {
+const APP_TOPIC = "app";
+
+/** Calls cost speech and LLM credit for as long as they are open. */
+const MAX_CALL_MS = (Number(process.env.MAX_CALL_MINUTES) || 10) * 60 * 1000;
+
+/** The restaurant the customer chose before calling. */
+const loadRestaurant = async (sessionId: string) => {
+  const { restaurantId } = await sessionService.getSession(sessionId);
+
+  return restaurantService.getRestaurantById(restaurantId);
+};
+
+const isDetailsSaved = (payload: Uint8Array) => {
   try {
-    const restaurant = await restaurantService.getRestaurant();
-
-    return restaurant.name || "the restaurant";
-  } catch (error) {
-    console.warn("[AGENT RESTAURANT LOAD ERROR]", error);
-
-    return "the restaurant";
+    return JSON.parse(new TextDecoder().decode(payload))?.type === "details_saved";
+  } catch {
+    return false;
   }
 };
 
@@ -58,10 +73,7 @@ export default defineAgent({
 
     console.log("Agent DB connections ready");
 
-    /**
-     * Your LiveKit room name is the Redis session ID.
-     */
-    const sessionId = ctx.room.name;
+    const sessionId = sessionIdFromRoomName(ctx.room.name ?? "");
 
     if (!sessionId) {
       throw new Error("Session ID is missing from LiveKit room name");
@@ -72,11 +84,14 @@ export default defineAgent({
     /**
      * Everything needed before the greeting runs in parallel.
      */
-    const [participant, restaurantName] = await Promise.all([
+    const [participant, restaurant] = await Promise.all([
       ctx.waitForParticipant(),
-      loadRestaurantName(),
-      analyticsService.startSession(sessionId),
+      loadRestaurant(sessionId),
     ]);
+
+    const restaurantId = String(restaurant._id);
+
+    void analyticsService.startSession(sessionId, restaurantId);
 
     console.log(`Participant joined: ${participant.identity}`);
 
@@ -88,7 +103,7 @@ export default defineAgent({
       const payload = new TextEncoder().encode(JSON.stringify(message));
 
       ctx.room.localParticipant
-        ?.publishData(payload, { reliable: true, topic: "app" })
+        ?.publishData(payload, { reliable: true, topic: APP_TOPIC })
         .catch((error) => {
           console.warn("[AGENT DATA PUBLISH ERROR]", {
             sessionId,
@@ -101,13 +116,13 @@ export default defineAgent({
     /**
      * Create business function wrapper for this call.
      */
-    const functions = new AgentFunctions({ sessionId, notifyClient });
+    const functions = new AgentFunctions({ sessionId, restaurantId, notifyClient });
 
     /**
      * Define the restaurant assistant.
      */
     const agent = new voice.Agent({
-      instructions: buildAgentInstructions(restaurantName),
+      instructions: buildAgentInstructions(restaurant.name),
       tools: createAgentTools(functions),
     });
 
@@ -172,13 +187,36 @@ export default defineAgent({
       },
     });
 
+    ctx.room.on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
+      if (topic !== APP_TOPIC || !isDetailsSaved(payload)) return;
+
+      agentSession.generateReply({ instructions: DETAILS_SAVED_INSTRUCTIONS });
+    });
+
+    const callLimit = setTimeout(() => {
+      void (async () => {
+        try {
+          await agentSession
+            .say(CALL_LIMIT_MESSAGE, { allowInterruptions: false })
+            .waitForPlayout();
+        } catch (error) {
+          console.warn("[AGENT CALL LIMIT ERROR]", { sessionId, error });
+        }
+
+        // Deleting the room also disconnects the customer's browser.
+        await ctx.deleteRoom();
+      })().catch((error) => console.error("[AGENT CALL END ERROR]", { sessionId, error }));
+    }, MAX_CALL_MS);
+
+    ctx.addShutdownCallback(async () => clearTimeout(callLimit));
+
     console.log(`Pipeline voice agent started for session: ${sessionId}`);
 
     /**
      * Initial greeting.
      */
     agentSession.generateReply({
-      instructions: buildGreetingInstructions(restaurantName),
+      instructions: buildGreetingInstructions(restaurant.name),
       allowInterruptions: true,
     });
   },

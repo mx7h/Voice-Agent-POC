@@ -1,13 +1,16 @@
 import { randomUUID } from "crypto";
 import { StatusCodes } from "http-status-codes";
 
-import { getDefaultCustomer } from "../config/customer.js";
 import { redisClient } from "../config/redis.js";
-import type { Session } from "../types/domain.js";
+import type { Customer, Session } from "../types/domain.js";
 import { ApiError } from "../utils/api-error.js";
 import { createEmptyCart } from "../utils/cart.js";
 
+import { restaurantService } from "./index.js";
+
 const SESSION_TTL_SECONDS = 60 * 30; // 30 minutes of inactivity
+
+const MAX_NAME_LENGTH = 80;
 
 const LOCK_TTL_MS = 10_000;
 const LOCK_RETRY_DELAY_MS = 40;
@@ -34,12 +37,15 @@ export class SessionService {
     return `session-lock:${sessionId}`;
   }
 
-  async createSession(): Promise<Session> {
+  async createSession(restaurantId: unknown): Promise<Session> {
+    const restaurant = await restaurantService.getRestaurantById(String(restaurantId ?? ""));
+
     const sessionId = randomUUID();
 
     const session: Session = {
       sessionId,
-      customer: getDefaultCustomer(),
+      restaurantId: String(restaurant._id),
+      customer: null,
       cart: createEmptyCart(),
       currentState: "active",
       createdAt: Date.now(),
@@ -65,7 +71,27 @@ export class SessionService {
       throw new ApiError(StatusCodes.NOT_FOUND, "Session not found");
     }
 
-    return JSON.parse(session) as Session;
+    const parsed = JSON.parse(session) as Session;
+
+    // Sessions from before restaurants were selectable cannot be used any more.
+    if (!parsed.restaurantId) {
+      throw new ApiError(StatusCodes.NOT_FOUND, "Session not found");
+    }
+
+    return parsed;
+  }
+
+  /**
+   * Saves the guest's contact details. They come straight from a public form.
+   */
+  async setCustomer(sessionId: string, input: { name?: unknown; phone?: unknown }) {
+    const customer = this.parseCustomer(input);
+
+    await this.mutate(sessionId, (session) => {
+      session.customer = customer;
+    });
+
+    return customer;
   }
 
   /**
@@ -95,6 +121,23 @@ export class SessionService {
 
   async deleteSession(sessionId: string) {
     await redisClient.del(this.getKey(sessionId));
+  }
+
+  private parseCustomer({ name, phone }: { name?: unknown; phone?: unknown }): Customer {
+    const cleanName = typeof name === "string" ? name.trim() : "";
+
+    if (!cleanName || cleanName.length > MAX_NAME_LENGTH) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Enter your name");
+    }
+
+    // Spaces, dashes, dots and brackets are how people write numbers; drop them.
+    const cleanPhone = typeof phone === "string" ? phone.replace(/[\s().-]/g, "") : "";
+
+    if (!/^\+?\d{7,15}$/.test(cleanPhone)) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, "Enter a valid phone number");
+    }
+
+    return { name: cleanName, phone: cleanPhone };
   }
 
   private async acquireLock(sessionId: string) {

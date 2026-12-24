@@ -14,6 +14,13 @@ const analyticsSchema = new Schema(
       unique: true,
     },
 
+    restaurantId: {
+      type: Schema.Types.ObjectId,
+      ref: "Restaurant",
+      default: null,
+      index: true,
+    },
+
     orderId: {
       type: Schema.Types.ObjectId,
       ref: "Order",

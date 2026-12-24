@@ -64,7 +64,9 @@ export class CartService {
     const itemQuantity = this.parseQuantity(quantity);
     const requested = this.parseRequestedModifiers(selectedModifiers);
 
-    const menuItem = await menuService.getMenuById(menuId);
+    const { restaurantId } = await sessionService.getSession(sessionId);
+
+    const menuItem = await menuService.getMenuItem(restaurantId, menuId);
 
     if (menuItem.available !== true) {
       throw new ApiError(StatusCodes.CONFLICT, `${menuItem.name} is currently unavailable.`);

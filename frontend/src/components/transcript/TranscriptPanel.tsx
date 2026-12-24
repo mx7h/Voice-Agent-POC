@@ -13,6 +13,10 @@ function getRoleLabel(role: string) {
 
 export default function TranscriptPanel() {
   const { entries, status } = useAppSelector((state) => state.transcript);
+  const isOpen = useAppSelector((state) => state.restaurant.current?.isOpen ?? false);
+  const exampleDish = useAppSelector(
+    (state) => state.menu.items.find((item) => item.available !== false)?.name,
+  );
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -54,7 +58,11 @@ export default function TranscriptPanel() {
           <div className="flex h-full items-center justify-center">
             <EmptyState
               title="No conversation yet"
-              description="Tap the mic, then say something like “Add two garlic naan”."
+              description={
+                isOpen
+                  ? `Tap the mic, then say something like “Add one ${exampleDish ?? "coffee"}”.`
+                  : "You can talk to the assistant when the restaurant opens."
+              }
             />
           </div>
         ) : (

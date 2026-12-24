@@ -10,9 +10,9 @@ import type {
 } from "@/types";
 import { formatCurrency } from "@/lib/format";
 import { useAppDispatch } from "@/redux/hooks";
-import { ensureSession } from "@/redux/slices/sessionSlice";
+import { withSession } from "@/redux/slices/sessionSlice";
 import { addToCart } from "@/redux/slices/cartSlice";
-import { getErrorMessage, isSessionNotFound } from "@/lib/errors";
+import { getErrorMessage } from "@/lib/errors";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +22,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import FoodIcon from "../common/FoodIcon";
 
 const selectionLimits = (group: ModifierGroup) => ({
   min: Math.max(group.required ? 1 : 0, Number(group.minSelection ?? 0)),
@@ -219,9 +220,8 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
   }, [item.basePrice, selections]);
 
   // The backend prices the item from the menu, so only the chosen option names are sent.
-  const addToSession = async () => {
-    const sessionId = await dispatch(ensureSession()).unwrap();
-    await dispatch(
+  const addToSession = (sessionId: string) =>
+    dispatch(
       addToCart({
         sessionId,
         menuId: item._id,
@@ -232,16 +232,11 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
         })),
       }),
     ).unwrap();
-  };
 
   const onAdd = async () => {
     setAdding(true);
     try {
-      await addToSession().catch((e) => {
-        if (!isSessionNotFound(e)) throw e;
-        // The stored session expired and the store has already dropped it: start a new one, retry once.
-        return addToSession();
-      });
+      await dispatch(withSession(addToSession));
 
       toast.success(`${item.name} added`);
       setDialogOpen(false);
@@ -265,7 +260,8 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
   return (
     <>
       <div className="flex h-full items-start justify-between gap-3 rounded-lg border border-border bg-card p-3">
-        <div className="min-w-0">
+        <FoodIcon label={`${item.name} ${item.category}`} />
+        <div className="min-w-0 flex-1">
           <p className="font-medium">{item.name}</p>
           {item.description && (
             <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{item.description}</p>

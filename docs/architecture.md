@@ -82,7 +82,9 @@ The frontend is built with React, TypeScript, Vite, Redux Toolkit, Tailwind CSS,
 
 Main responsibilities:
 
-- Create a new ordering session
+- List the restaurants, and open one at `/r/:slug`
+- Create one ordering session per restaurant, and keep its cart for the next visit
+- Collect the guest's name and phone before an order
 - Request a LiveKit token from the backend
 - Connect the customer to the LiveKit room
 - Publish microphone audio
@@ -98,17 +100,17 @@ Main frontend modules:
 src/
 ├── api/                  # one axios module per backend resource (*.api.ts)
 ├── components/
-│   ├── analytics/        # AnalyticsPanel
+│   ├── analytics/        # AnalyticsPanel, AdminKeyForm
 │   ├── cart/             # CartPanel, CartItemRow, PlaceOrderButton
-│   ├── common/           # EmptyState, ErrorBoundary, Loading
+│   ├── common/           # BrandMark, EmptyState, ErrorState, FoodIcon, Loading, ...
 │   ├── layout/           # AppShell, Header, StatusBar
 │   ├── menu/             # MenuList, MenuItemCard, MenuCategories, MenuSearch
-│   ├── order/            # OrderDetails, OrderStatusBadge
-│   ├── restaurant/       # RestaurantInfo, RestaurantStatusBadge
+│   ├── order/            # OrderDetails, OrderStatusBadge, GuestDetailsDialog
+│   ├── restaurant/       # RestaurantCard, RestaurantInfo, RestaurantStatusBadge
 │   ├── transcript/       # TranscriptPanel, VoiceCallButton (LiveKit call)
 │   └── ui/               # shadcn/ui primitives (generated)
-├── hooks/                # useBootstrap, useCartPolling, useOnline, useOrderPlaced
-├── lib/                  # errors, format, utils (shadcn cn helper)
+├── hooks/                # useCartPolling, useOnline, useOrderPlaced
+├── lib/                  # errors, food-icons, format, storage, utils (shadcn cn helper)
 ├── pages/                # one folder per route, each with index.tsx
 ├── redux/
 │   ├── slices/           # cart, menu, order, restaurant, session, transcript
@@ -153,7 +155,9 @@ The LiveKit agent runs as a cloud worker and receives a job when a customer join
 Main responsibilities:
 
 - Join the LiveKit room
-- Use the room name as the ordering session ID
+- Read the ordering session ID from the room name, and the restaurant from the session
+- Offer only that restaurant's menu
+- End the call politely after `MAX_CALL_MINUTES` (default 10)
 - Receive customer audio
 - Convert speech to text using Deepgram
 - Send conversation context and tool definitions to Groq
@@ -176,17 +180,17 @@ sequenceDiagram
     participant L as LiveKit
     participant A as Agent
 
-    F->>B: POST /sessions
+    F->>B: POST /sessions { restaurantId }
     B->>R: Create session and empty cart
     B-->>F: sessionId
 
     F->>B: GET /livekit/token/:sessionId
-    B-->>F: token + LiveKit URL + room=sessionId
+    B-->>F: token + LiveKit URL + room=sessionId_random
 
     F->>L: Connect with token
     L->>A: Dispatch room job
 
-    A->>A: sessionId = room.name
+    A->>A: sessionId = room name before "_"
     A->>R: Read active session/cart
 ```
 
@@ -195,7 +199,7 @@ The following values must always match (the LiveKit participant identity is **no
 ```text
 Frontend Redux session ID
 Frontend active session ID
-LiveKit room name
+LiveKit room name (the part before "_")
 Agent session ID
 Redis session key
 Cart refresh session ID
@@ -315,6 +319,7 @@ It:
 
 - Validates the cart
 - Verifies restaurant availability
+- Asks the browser for the guest's name and phone when they are missing
 - Saves the order to MongoDB
 - Updates analytics
 - Clears the Redis cart
@@ -337,7 +342,7 @@ flowchart LR
     P[Fallback poller, every 5 s] --> API
 ```
 
-When the agent changes the cart or places an order it publishes a small JSON message on the LiveKit room data channel (topic `app`): `{"type":"cart_updated"}` or `{"type":"order_placed","orderId":"..."}`. The frontend refetches the cart (or opens the order page) immediately.
+When the agent changes the cart or places an order it publishes a small JSON message on the LiveKit room data channel (topic `app`): `{"type":"cart_updated"}` `{"type":"order_placed","orderId":"..."}` or `{"type":"details_needed"}`. The frontend refetches the cart, shows a link to the order, or opens the details form. When the guest has saved the form, the browser publishes `{"type":"details_saved"}` and the agent goes on with the order.
 
 A slow REST poll (every 5 seconds, skipped when nothing changed) remains as a fallback.
 
@@ -452,11 +457,11 @@ Example session state:
 ```json
 {
   "sessionId": "uuid",
+  "restaurantId": "restaurant-object-id",
   "currentState": "active",
   "customer": {
     "name": "Customer",
-    "phone": "0000000000",
-    "email": "customer@example.com"
+    "phone": "0000000000"
   },
   "cart": {
     "items": [],
@@ -524,9 +529,7 @@ restaurantSlice
 menuSlice
 cartSlice
 orderSlice
-analyticsSlice
 transcriptSlice
-uiSlice
 ```
 
 The `sessionSlice` stores:
@@ -539,7 +542,7 @@ interface SessionState {
 }
 ```
 
-The application uses one source of truth for the active session. The session is created when a voice call starts or when a manual cart action requires one.
+The application uses one source of truth for the active session. The session is created when a voice call starts or when a manual cart action requires one. The browser remembers one session per restaurant, so a guest can switch restaurants without losing a cart.
 
 ## 13. Deployment Architecture
 
@@ -633,6 +636,10 @@ Upstash Redis
 
 The backend generates short-lived LiveKit participant tokens. Provider secrets are never sent to the frontend.
 
+- `ADMIN_API_KEY`: staff type it on the analytics page; it is not in the frontend bundle
+- Starting sessions and calls is rate limited per address, and calls also in total, because every call costs speech and LLM credit
+- An order can be read only with the session that placed it, or with the admin key
+
 ## 15. Reliability Considerations
 
 ### Session consistency
@@ -641,9 +648,8 @@ The session ID must not be created independently in multiple components.
 
 Current approach:
 
-- `VoiceCallButton` creates the voice session
-- Manual menu/cart actions create a session only when none exists
-- Bootstrap no longer auto-creates or restores stale sessions
+- `withSession` (session slice) is the only place that creates a session, for calls and cart actions alike
+- Opening a restaurant restores that restaurant's session; an expired one is replaced
 - Cart polling receives the active session ID directly
 
 ### Provider failures
@@ -664,9 +670,7 @@ On disconnect:
 - Remote audio elements are removed
 - LiveKit room disconnects
 - Analytics session is ended
-- Active frontend session state is cleared
-- Cart polling stops
-- Cart UI is cleared
+- The session and cart stay, so the guest can go on by hand or call again
 
 ## 16. Performance Considerations
 

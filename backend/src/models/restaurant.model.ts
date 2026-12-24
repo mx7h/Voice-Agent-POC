@@ -8,6 +8,31 @@ const restaurantSchema = new Schema(
       trim: true,
     },
 
+    // Readable id used in links. Sparse: restaurants created before slugs existed have none.
+    slug: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+    },
+
+    description: {
+      type: String,
+      trim: true,
+    },
+
+    cuisines: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+
+    image: {
+      type: String,
+    },
+
     address: {
       type: String,
       required: true,

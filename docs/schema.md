@@ -1,6 +1,6 @@
 # Database Schema
 
-This document is generated from the Mongoose model files in `models.zip`.
+This document describes the Mongoose models in `backend/src/models`.
 
 ## Scope
 
@@ -11,7 +11,7 @@ The source defines four MongoDB models:
 - `Order`
 - `Analytics`
 
-Redis-backed session and cart structures are not included because no Session or Cart model was present in the supplied archive.
+The session and cart live in Redis; see the notes at the end.
 
 ---
 
@@ -22,6 +22,10 @@ classDiagram
     class Restaurant {
         +ObjectId _id
         +String name
+        +String slug
+        +String description
+        +String[] cuisines
+        +String image
         +String address
         +String phone
         +String email
@@ -67,6 +71,8 @@ classDiagram
     class Order {
         +ObjectId _id
         +String sessionId
+        +ObjectId restaurantId
+        +String restaurantName
         +String orderNumber
         +String customerName
         +String customerPhone
@@ -98,6 +104,7 @@ classDiagram
     class Analytics {
         +ObjectId _id
         +String sessionId
+        +ObjectId restaurantId
         +ObjectId orderId
         +String status
         +Date callStartedAt
@@ -139,6 +146,8 @@ classDiagram
     }
 
     Restaurant "1" --> "*" Menu : restaurantId
+    Restaurant "1" --> "*" Order : restaurantId
+    Restaurant "1" --> "*" Analytics : restaurantId
     Menu "1" *-- "*" ModifierGroup : embeds
     ModifierGroup "1" *-- "*" ModifierOption : embeds
     ModifierOption "1" *-- "*" ModifierGroup : recursively embeds
@@ -165,21 +174,28 @@ Restaurant
 
 ## Fields
 
-| Field          | Type    |  Required | Default / Rules        |
-| -------------- | ------- | --------: | ---------------------- |
-| `name`         | String  |       Yes | Trimmed                |
-| `address`      | String  |       Yes | Trimmed                |
-| `phone`        | String  |       Yes | Trimmed                |
-| `email`        | String  |       Yes | Lowercased and trimmed |
-| `openingHours` | String  |       Yes | —                      |
-| `timezone`     | String  |        No | `"Asia/Kolkata"`       |
-| `isOpen`       | Boolean |        No | `true`                 |
-| `createdAt`    | Date    | Automatic | Added by timestamps    |
-| `updatedAt`    | Date    | Automatic | Added by timestamps    |
+| Field          | Type     |  Required | Default / Rules                             |
+| -------------- | -------- | --------: | ------------------------------------------- |
+| `name`         | String   |       Yes | Trimmed                                     |
+| `slug`         | String   |        No | Unique when set; used in links (`/r/:slug`) |
+| `description`  | String   |        No | Trimmed                                     |
+| `cuisines`     | String[] |        No | Trimmed                                     |
+| `image`        | String   |        No | —                                           |
+| `address`      | String   |       Yes | Trimmed                                     |
+| `phone`        | String   |       Yes | Trimmed                                     |
+| `email`        | String   |       Yes | Lowercased and trimmed                      |
+| `openingHours` | String   |       Yes | —                                           |
+| `timezone`     | String   |        No | `"Asia/Kolkata"`                            |
+| `isOpen`       | Boolean  |        No | `true`                                      |
+| `createdAt`    | Date     | Automatic | Added by timestamps                         |
+| `updatedAt`    | Date     | Automatic | Added by timestamps                         |
 
-## Declared index
+## Declared indexes
 
 ```js
+{
+  slug: 1;
+} // unique, sparse
 {
   name: 1;
 }
@@ -275,20 +291,22 @@ Order
 
 ## Fields
 
-| Field           | Type        |  Required | Default / Rules        |
-| --------------- | ----------- | --------: | ---------------------- |
-| `sessionId`     | String      |       Yes | Indexed                |
-| `orderNumber`   | String      |       Yes | Unique                 |
-| `customerName`  | String      |       Yes | Trimmed                |
-| `customerPhone` | String      |       Yes | Trimmed                |
-| `customerEmail` | String      |       Yes | Lowercased and trimmed |
-| `items`         | OrderItem[] |       Yes | Embedded order items   |
-| `subtotal`      | Number      |       Yes | Minimum `0`            |
-| `tax`           | Number      |        No | `0`; minimum `0`       |
-| `total`         | Number      |       Yes | Minimum `0`            |
-| `orderStatus`   | String      |        No | `"pending"`; indexed   |
-| `createdAt`     | Date        | Automatic | Added by timestamps    |
-| `updatedAt`     | Date        | Automatic | Added by timestamps    |
+| Field            | Type        |  Required | Default / Rules         |
+| ---------------- | ----------- | --------: | ----------------------- |
+| `sessionId`      | String      |       Yes | Indexed                 |
+| `restaurantId`   | ObjectId    |        No | References `Restaurant` |
+| `restaurantName` | String      |        No | Name at order time      |
+| `orderNumber`    | String      |       Yes | Unique                  |
+| `customerName`   | String      |       Yes | Trimmed                 |
+| `customerPhone`  | String      |       Yes | Trimmed                 |
+| `customerEmail`  | String      |        No | Lowercased and trimmed  |
+| `items`          | OrderItem[] |       Yes | Embedded order items    |
+| `subtotal`       | Number      |       Yes | Minimum `0`             |
+| `tax`            | Number      |        No | `0`; minimum `0`        |
+| `total`          | Number      |       Yes | Minimum `0`             |
+| `orderStatus`    | String      |        No | `"pending"`; indexed    |
+| `createdAt`      | Date        | Automatic | Added by timestamps     |
+| `updatedAt`      | Date        | Automatic | Added by timestamps     |
 
 ## Order status enum
 
@@ -328,6 +346,9 @@ Selected modifiers are embedded subdocuments with `_id: false`.
 ```js
 {
   sessionId: 1;
+}
+{
+  restaurantId: 1;
 }
 {
   orderNumber: 1;
@@ -490,7 +511,8 @@ The relationship is optional because analytics starts before an order exists.
    ```ts
    interface Session {
      sessionId: string;
-     customer: { name: string; phone: string; email: string }; // configured default in the POC
+     restaurantId: string; // fixed for the whole session
+     customer: { name: string; phone: string } | null; // null until the guest fills in the form
      cart: { items: CartItem[]; subtotal: number; tax: number; total: number };
      currentState: "active" | "order_placed";
      createdAt: number;

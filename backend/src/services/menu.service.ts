@@ -33,17 +33,19 @@ export class MissingModifiersError extends ApiError {
 }
 
 export class MenuService {
-  private availableCache?: { items: unknown[]; expiresAt: number };
+  // Keyed by restaurant: one restaurant's list must never be served for another.
+  private readonly availableCache = new Map<string, { items: unknown[]; expiresAt: number }>();
 
   /**
-   * Get menu item by id
+   * Get one item of a restaurant's menu. An item of another restaurant is
+   * reported as not found.
    */
-  async getMenuById(id: string) {
+  async getMenuItem(restaurantId: string, id: string) {
     if (!isObjectIdString(id)) {
       throw new ApiError(StatusCodes.BAD_REQUEST, "Invalid menu item id");
     }
 
-    const menu = await menuRepository.getMenuById(id);
+    const menu = await menuRepository.getMenuItem(restaurantId, id);
 
     if (!menu) {
       throw new ApiError(StatusCodes.NOT_FOUND, "Menu item not found");
@@ -58,14 +60,14 @@ export class MenuService {
    * An exact name wins. Otherwise the name must identify exactly one item;
    * several partial matches are reported instead of silently picking one.
    */
-  async findMenuByName(name: string) {
+  async findMenuByName(restaurantId: string, name: string) {
     const query = String(name ?? "").trim();
 
     if (!query) {
       throw new ApiError(StatusCodes.BAD_REQUEST, "Menu item name is required");
     }
 
-    const matches = await menuRepository.findMenusByName(query);
+    const matches = await menuRepository.findMenusByName(restaurantId, query);
 
     const exact = matches.filter((item) => normalize(item.name) === normalize(query));
 
@@ -92,43 +94,31 @@ export class MenuService {
   /**
    * Search menu
    */
-  async searchMenu(query: string) {
+  async searchMenu(restaurantId: string, query: string) {
     const text = String(query ?? "").trim();
 
     if (!text) {
       throw new ApiError(StatusCodes.BAD_REQUEST, "Search query is required");
     }
 
-    return menuRepository.searchMenu(text);
-  }
-
-  /**
-   * Get menu by category
-   */
-  async getMenuByCategory(category: string) {
-    const items = await menuRepository.getMenuByCategory(category);
-
-    if (!items.length) {
-      throw new ApiError(StatusCodes.NOT_FOUND, "No menu items found");
-    }
-
-    return items;
+    return menuRepository.searchMenu(restaurantId, text);
   }
 
   /**
    * Get all available items (cached briefly: the list is read on every
    * page load and on every `listMenu` tool call, and rarely changes).
    */
-  async getAvailableItems() {
+  async getAvailableItems(restaurantId: string) {
     const now = Date.now();
+    const cached = this.availableCache.get(restaurantId);
 
-    if (this.availableCache && this.availableCache.expiresAt > now) {
-      return this.availableCache.items;
+    if (cached && cached.expiresAt > now) {
+      return cached.items;
     }
 
-    const items = await menuRepository.getAvailableItems();
+    const items = await menuRepository.getAvailableItems(restaurantId);
 
-    this.availableCache = { items, expiresAt: now + MENU_CACHE_TTL_MS };
+    this.availableCache.set(restaurantId, { items, expiresAt: now + MENU_CACHE_TTL_MS });
 
     return items;
   }

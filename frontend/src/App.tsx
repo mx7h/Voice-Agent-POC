@@ -2,19 +2,15 @@ import { Routes, Route } from "react-router-dom";
 import { useEffect } from "react";
 import AppShell from "./components/layout/AppShell";
 import Home from "./pages/Home";
-import MenuPage from "./pages/Menu";
-import CartPage from "./pages/Cart";
+import RestaurantPage from "./pages/Restaurant";
 import OrderPage from "./pages/Order";
 import OrdersHistoryPage from "./pages/Orders";
 import AnalyticsPage from "./pages/Analytics";
 
 import NotFound from "./pages/NotFound";
-import { useBootstrap } from "./hooks/useBootstrap";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 
 export default function App() {
-  useBootstrap();
-
   useEffect(() => {
     document.title = "Voice AI Ordering";
   }, []);
@@ -24,8 +20,7 @@ export default function App() {
       <Routes>
         <Route element={<AppShell />}>
           <Route path="/" element={<Home />} />
-          <Route path="/menu" element={<MenuPage />} />
-          <Route path="/cart" element={<CartPage />} />
+          <Route path="/r/:slug" element={<RestaurantPage />} />
           <Route path="/orders" element={<OrdersHistoryPage />} />
           <Route path="/order/:id" element={<OrderPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
