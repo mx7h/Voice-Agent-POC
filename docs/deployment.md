@@ -349,7 +349,7 @@ In the [Google Cloud console](https://console.cloud.google.com/auth/clients):
 1. Set up the consent screen: app name, support email, audience **External**. Only the basic profile and email address are used, so Google does not have to review the app.
 2. Create a client of type **Web application**.
 3. Under **Authorized JavaScript origins**, add the website address, `http://localhost` and `http://localhost:8080`. No redirect address is needed.
-4. Publish the app. Until then only listed test users can sign in.
+4. Under **Audience**, publish the app. With only the basic profile and email address, everybody can sign in before that too.
 5. Copy the client ID into `GOOGLE_CLIENT_ID`. The client secret is not used.
 
 Admins should turn on two-step verification for their Google account.
