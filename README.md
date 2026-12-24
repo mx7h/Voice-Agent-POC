@@ -90,14 +90,14 @@ flowchart LR
 
 1. The frontend creates a new ordering session.
 2. The backend stores the session and empty cart in Redis.
-3. The frontend requests a LiveKit access token for the same session ID.
-4. The customer joins a LiveKit room whose room name matches the session ID.
-5. The LiveKit agent receives the room and uses it as the active ordering session.
+3. The frontend asks for a voice call for that session; the backend makes a call record and returns a LiveKit token.
+4. The customer joins a new LiveKit room for that call.
+5. The LiveKit agent claims the call record, which names the ordering session.
 6. The agent uses tools to read menu data and update the cart.
 7. When the agent changes the cart or places an order it signals the browser over the LiveKit data channel; the frontend refetches the cart (a slow polling fallback also runs) and displays live updates.
 8. After confirmation, the order is saved in MongoDB.
 9. The cart is cleared and the order appears in the Orders page.
-10. Analytics are stored and displayed in the dashboard.
+10. The agent records the call; admins see the figures in the dashboard.
 
 ## Tech Stack
 
@@ -221,7 +221,7 @@ DEEPGRAM_API_KEY=your_deepgram_api_key
 
 GROQ_MODEL=llama-3.1-8b-instant
 
-# Optional: longest voice call, in minutes (default 10)
+# Optional: longest voice call, in minutes (default 10). Set the same on the backend.
 # MAX_CALL_MINUTES=10
 ```
 
@@ -389,10 +389,10 @@ GET  /api/v1/me/orders/:orderId
 POST /api/v1/me/orders/claim
 ```
 
-### LiveKit
+### Calls
 
 ```http
-POST /api/v1/livekit/token/:sessionId
+POST /api/v1/calls
 ```
 
 ### Restaurant and Menu
@@ -424,12 +424,9 @@ PATCH /api/v1/orders/:orderId/status
 ### Analytics
 
 ```http
-POST /api/v1/analytics/:sessionId/start
-POST /api/v1/analytics/:sessionId/turn
-POST /api/v1/analytics/:sessionId/end
 GET  /api/v1/analytics/sessions
 GET  /api/v1/analytics/summary
-GET  /api/v1/analytics/:sessionId
+GET  /api/v1/analytics/:callId
 ```
 
 Route names may differ slightly depending on the final router configuration.
@@ -504,7 +501,8 @@ lk agent logs
 - Completion tokens
 - Total tokens
 - Tool latency
-- First-response latency where available
+
+What was said in a call is deleted after 90 days, and phone numbers are removed before it is saved. The figures stay. The website's `/privacy` page says what is kept.
 
 ## Demo Flow
 

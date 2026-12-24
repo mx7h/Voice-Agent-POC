@@ -104,26 +104,6 @@ function MetricList({ metrics }: { metrics: [string, string][] }) {
   );
 }
 
-// Order and error events share one layout and differ only in colour and wording.
-const OUTCOME_STYLES = {
-  order: {
-    icon: CheckCircle2,
-    iconWrap: "bg-success/15",
-    iconColor: "text-success",
-    box: "border-success/20 bg-success/10",
-    text: "text-success",
-    fallback: "Order placed successfully.",
-  },
-  error: {
-    icon: AlertCircle,
-    iconWrap: "bg-destructive/15",
-    iconColor: "text-destructive",
-    box: "border-destructive/20 bg-destructive/10",
-    text: "text-destructive",
-    fallback: "Error occurred.",
-  },
-} as const;
-
 function TimelineRow({ event }: { event: TimelineEvent }) {
   if (event.type === "tool") {
     const success = event.success !== false;
@@ -155,24 +135,15 @@ function TimelineRow({ event }: { event: TimelineEvent }) {
     );
   }
 
-  if (event.type === "order" || event.type === "error") {
-    const style = OUTCOME_STYLES[event.type];
-    const Icon = style.icon;
-
+  if (event.type === "error") {
     return (
       <div className="flex items-start gap-3">
-        <div
-          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${style.iconWrap}`}
-        >
-          <Icon className={`h-3.5 w-3.5 ${style.iconColor}`} />
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-destructive/15">
+          <AlertCircle className="h-3.5 w-3.5 text-destructive" />
         </div>
 
-        <div className={`min-w-0 flex-1 rounded-lg border px-3 py-2 ${style.box}`}>
-          <p className={`text-sm font-medium ${style.text}`}>{event.text || style.fallback}</p>
-
-          {event.toolName ? (
-            <p className="mt-1 font-mono text-xs text-muted-foreground">{event.toolName}</p>
-          ) : null}
+        <div className="min-w-0 flex-1 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2">
+          <p className="text-sm font-medium text-destructive">{event.text || "Error occurred."}</p>
 
           <p className="mt-0.5 text-xs text-muted-foreground">
             {formatTimeWithSeconds(event.createdAt)}
@@ -241,7 +212,7 @@ function SessionCard({ session }: { session: AnalyticsSession }) {
       setTimelineLoading(true);
       setTimelineError(null);
 
-      setDetail(await analyticsApi.getSession(session.sessionId));
+      setDetail(await analyticsApi.getCall(session._id));
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Failed to load timeline");
     } finally {

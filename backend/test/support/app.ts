@@ -12,6 +12,7 @@ import mongoose from "mongoose";
 
 import app from "../../src/app.js";
 import { connectDB } from "../../src/config/mongodb.js";
+import { Call } from "../../src/models/call.model.js";
 import { User } from "../../src/models/user.model.js";
 
 const database = await MongoMemoryServer.create();
@@ -19,7 +20,7 @@ const database = await MongoMemoryServer.create();
 process.env.MONGO_URI = database.getUri("test");
 
 await connectDB();
-await User.init();
+await Promise.all([User.init(), Call.init()]);
 
 const server = app.listen(0, "127.0.0.1");
 

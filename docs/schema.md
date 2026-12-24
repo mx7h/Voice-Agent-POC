@@ -4,12 +4,13 @@ This document describes the Mongoose models in `backend/src/models`.
 
 ## Scope
 
-The source defines five MongoDB models:
+The source defines six MongoDB models:
 
 - `Restaurant`
 - `Menu`
 - `Order`
-- `Analytics`
+- `Call`
+- `CallEvent`
 - `User`
 
 The session, the cart and logins live in Redis; see the notes at the end.
@@ -98,6 +99,8 @@ classDiagram
         +Number subtotal
         +Number tax
         +Number total
+        +String source
+        +ObjectId callId
         +String orderStatus
         +Date createdAt
         +Date updatedAt
@@ -118,54 +121,47 @@ classDiagram
         +Number price
     }
 
-    class Analytics {
+    class Call {
         +ObjectId _id
+        +String room
         +String sessionId
+        +ObjectId userId
         +ObjectId restaurantId
-        +ObjectId orderId
         +String status
-        +Date callStartedAt
-        +Date callEndedAt
+        +Boolean isOpen
+        +Date issuedAt
+        +Date startedAt
+        +Date endedAt
         +Number durationSeconds
-        +Number totalTurns
+        +String endReason
         +Number userTurns
         +Number assistantTurns
-        +Number totalTokens
+        +Number toolCalls
+        +Number toolFailures
+        +Number toolLatencyMs
+        +Number cartUpdates
         +Number promptTokens
         +Number completionTokens
-        +Number toolCalls
-        +Number cartUpdates
-        +Number totalLatency
-        +Number latencySamples
-        +Boolean orderPlaced
-        +TimelineEvent[] timelineEvents
-        +ErrorEvent[] errors
-        +Date lastEventAt
-        +Date createdAt
-        +Date updatedAt
+        +ObjectId orderId
     }
 
-    class TimelineEvent {
+    class CallEvent {
+        +ObjectId _id
+        +ObjectId callId
         +String type
         +String role
         +String text
         +String toolName
-        +Mixed toolInput
-        +Mixed toolOutput
-        +Number latencyMs
         +Boolean success
-        +Date createdAt
-    }
-
-    class ErrorEvent {
-        +String message
+        +Number latencyMs
         +Date createdAt
     }
 
     Restaurant "1" --> "*" Menu : restaurantId
     Restaurant "1" --> "*" Order : restaurantId
     User "0..1" --> "*" Order : userId
-    Restaurant "1" --> "*" Analytics : restaurantId
+    Restaurant "1" --> "*" Call : restaurantId
+    User "1" --> "*" Call : userId
     Menu "1" *-- "*" ModifierGroup : embeds
     ModifierGroup "1" *-- "*" ModifierOption : embeds
     ModifierOption "1" *-- "*" ModifierGroup : recursively embeds
@@ -175,9 +171,8 @@ classDiagram
     OrderItem "1" *-- "*" SelectedModifier : embeds
 
 
-    Analytics "0..*" --> "0..1" Order : orderId
-    Analytics "1" *-- "*" TimelineEvent : embeds
-    Analytics "1" *-- "*" ErrorEvent : embeds
+    Call "0..1" --> "0..1" Order : orderId
+    Call "1" --> "*" CallEvent : callId
 ```
 
 ---
@@ -323,6 +318,8 @@ Order
 | `subtotal`       | Number      |       Yes | Minimum `0`                                 |
 | `tax`            | Number      |        No | `0`; minimum `0`                            |
 | `total`          | Number      |       Yes | Minimum `0`                                 |
+| `source`         | String      |        No | `voice` or `tap`                            |
+| `callId`         | ObjectId    |        No | References `Call`; voice orders only        |
 | `orderStatus`    | String      |        No | `"pending"`; indexed                        |
 | `createdAt`      | Date        | Automatic | Added by timestamps                         |
 | `updatedAt`      | Date        | Automatic | Added by timestamps                         |
@@ -368,6 +365,7 @@ Selected modifiers are embedded subdocuments with `_id: false`.
 }
 {
   restaurantId: 1;
+  createdAt: -1;
 }
 {
   orderNumber: 1;
@@ -386,102 +384,67 @@ Selected modifiers are embedded subdocuments with `_id: false`.
 
 ---
 
-# 4. Analytics
+# 4. Call and CallEvent
 
-MongoDB model name:
-
-```text
-Analytics
-```
-
-One analytics document is stored per session because `sessionId` is unique.
-
-## Core fields
-
-| Field             | Type     |  Required | Default / Rules                             |
-| ----------------- | -------- | --------: | ------------------------------------------- |
-| `sessionId`       | String   |       Yes | Unique and indexed                          |
-| `orderId`         | ObjectId |        No | References `Order`; default `null`; indexed |
-| `status`          | String   |        No | `"active"`                                  |
-| `callStartedAt`   | Date     |        No | Current time                                |
-| `callEndedAt`     | Date     |        No | `null`                                      |
-| `durationSeconds` | Number   |        No | `0`; minimum `0`                            |
-| `lastEventAt`     | Date     |        No | Current time                                |
-| `createdAt`       | Date     | Automatic | Added by timestamps                         |
-| `updatedAt`       | Date     | Automatic | Added by timestamps                         |
-
-## Analytics status enum
+MongoDB model names:
 
 ```text
-active
-completed
-failed
+Call
+CallEvent
 ```
 
-## Turn and token metrics
+A `Call` is made when the server hands out a token; the voice agent writes the rest. What was said is kept apart in `CallEvent`, so that it can be deleted while the figures stay.
 
-| Field              | Type   | Default |
-| ------------------ | ------ | ------: |
-| `totalTurns`       | Number |     `0` |
-| `userTurns`        | Number |     `0` |
-| `assistantTurns`   | Number |     `0` |
-| `totalTokens`      | Number |     `0` |
-| `promptTokens`     | Number |     `0` |
-| `completionTokens` | Number |     `0` |
+## Call
 
-All numeric fields above have a minimum value of `0`.
+| Field                              | Type     | Rules                                                  |
+| ---------------------------------- | -------- | ------------------------------------------------------ |
+| `room`                             | String   | Required, unique                                       |
+| `sessionId`                        | String   | Required                                               |
+| `userId`, `restaurantId`           | ObjectId | Required                                               |
+| `status`                           | String   | `issued`, `active`, `completed`, `failed`, `abandoned` |
+| `isOpen`                           | Boolean  | Set while `issued` or `active`                         |
+| `issuedAt`, `startedAt`, `endedAt` | Date     | A crashed call has no `endedAt`                        |
+| `durationSeconds`                  | Number   | From joining to ending                                 |
+| `endReason`                        | String   | `customer_left`, `time_limit`, `error`                 |
+| `userTurns`, `assistantTurns`      | Number   |                                                        |
+| `toolCalls`, `toolFailures`        | Number   | A question back to the customer is not a failure       |
+| `toolLatencyMs`                    | Number   | All tool calls together                                |
+| `cartUpdates`                      | Number   | Changes made by voice                                  |
+| `promptTokens`, `completionTokens` | Number   | Totals reported by LiveKit                             |
+| `orderId`                          | ObjectId | Only when the order was placed by voice in this call   |
 
-## Latency metrics
-
-| Field            | Meaning                                 | Default |
-| ---------------- | --------------------------------------- | ------: |
-| `totalLatency`   | Total backend tool latency (ms)         |     `0` |
-| `latencySamples` | Tool calls that measured more than 0 ms |     `0` |
-
-The average backend tool latency is **derived when reading**: `totalLatency / latencySamples`. It is not stored, and the API still returns it as `averageLatency`. Token fields hold the latest cumulative LiveKit usage.
-
-## Activity counters
-
-| Field         | Type    | Default |
-| ------------- | ------- | ------: |
-| `toolCalls`   | Number  |     `0` |
-| `cartUpdates` | Number  |     `0` |
-| `orderPlaced` | Boolean | `false` |
-
-## TimelineEvent
-
-| Field        | Type           | Default / Rules                                     |
-| ------------ | -------------- | --------------------------------------------------- |
-| `type`       | String         | Required: `transcript`, `tool`, `order`, or `error` |
-| `role`       | String or null | `user`, `assistant`, or `null`                      |
-| `text`       | String         | `""`                                                |
-| `toolName`   | String         | `""`                                                |
-| `toolInput`  | Mixed          | `null`                                              |
-| `toolOutput` | Mixed          | `null`                                              |
-| `latencyMs`  | Number         | `0`                                                 |
-| `success`    | Boolean        | `true`                                              |
-| `createdAt`  | Date           | Current time                                        |
-
-## ErrorEvent
-
-| Field       | Type   | Default      |
-| ----------- | ------ | ------------ |
-| `message`   | String | —            |
-| `createdAt` | Date   | Current time |
-
-## Declared indexes
+Indexes:
 
 ```js
-{
-  sessionId: 1;
-} // unique
-{
-  orderId: 1;
-}
-{
-  createdAt: -1;
-}
+{ room: 1 } // unique
+{ userId: 1 } // unique where isOpen: one call at a time per account
+{ userId: 1, issuedAt: -1 }
+{ restaurantId: 1, issuedAt: -1 }
+{ issuedAt: -1 }
 ```
+
+## CallEvent
+
+| Field       | Type     | Rules                                              |
+| ----------- | -------- | -------------------------------------------------- |
+| `callId`    | ObjectId | Required                                           |
+| `type`      | String   | `transcript`, `tool`, `error`                      |
+| `role`      | String   | `user` or `assistant`, for transcript lines        |
+| `text`      | String   | At most 2000 characters; phone numbers are removed |
+| `toolName`  | String   | Tool calls                                         |
+| `success`   | Boolean  |                                                    |
+| `latencyMs` | Number   | Tool calls                                         |
+| `createdAt` | Date     | MongoDB deletes the event 90 days after this       |
+
+Indexes:
+
+```js
+{ callId: 1, createdAt: 1 }
+{ createdAt: 1 } // expires after 90 days
+```
+
+The `analytics` collection of earlier versions is no longer read or written. Its records, transcripts included, stay in the database until somebody deletes them: they do not expire.
 
 ---
 
@@ -545,13 +508,14 @@ Order
 
 Order items preserve item names and prices at order time while retaining a reference to the original Menu document.
 
-## Analytics to Order
+## Call to Order
 
 ```text
-Analytics.orderId → Order
+Call.orderId → Order
+Order.callId → Call
 ```
 
-The relationship is optional because analytics starts before an order exists.
+Both are set only for an order placed by voice.
 
 ---
 

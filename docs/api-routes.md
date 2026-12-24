@@ -55,7 +55,7 @@ The exact fields inside `data` depend on the route.
 | Sessions    | `GET`    | `/sessions/:sessionId`                  |           |
 | Sessions    | `PUT`    | `/sessions/:sessionId/customer`         |           |
 | Sessions    | `DELETE` | `/sessions/:sessionId`                  |           |
-| LiveKit     | `POST`   | `/livekit/token/:sessionId`             | signed in |
+| Calls       | `POST`   | `/calls`                                | signed in |
 | Accounts    | `GET`    | `/auth/me`                              |           |
 | Accounts    | `POST`   | `/auth/register`                        |           |
 | Accounts    | `POST`   | `/auth/login`                           |           |
@@ -80,12 +80,9 @@ The exact fields inside `data` depend on the route.
 | Orders      | `GET`    | `/orders/:orderId?sessionId=:sessionId` |           |
 | Orders      | `GET`    | `/orders/:orderId`                      | admin     |
 | Orders      | `PATCH`  | `/orders/:orderId/status`               | admin     |
-| Analytics   | `POST`   | `/analytics/:sessionId/start`           |           |
-| Analytics   | `POST`   | `/analytics/:sessionId/turn`            |           |
-| Analytics   | `POST`   | `/analytics/:sessionId/end`             |           |
 | Analytics   | `GET`    | `/analytics/summary`                    | admin     |
 | Analytics   | `GET`    | `/analytics/sessions`                   | admin     |
-| Analytics   | `GET`    | `/analytics/:sessionId`                 | admin     |
+| Analytics   | `GET`    | `/analytics/:callId`                    | admin     |
 
 Routes marked **signed in** need the login cookie and answer `401` without it. Routes marked **admin** need an admin (see [Security Notes](#14-security-notes)).
 
@@ -203,22 +200,31 @@ order_placed
 
 ---
 
-## 6. LiveKit
+## 6. Calls
 
-### Generate a participant token
+### Ask for a voice call
 
 ```http
-POST /livekit/token/:sessionId
+POST /calls
 ```
 
-The route creates a short-lived (15 minute) token for the LiveKit room associated with the session.
+```json
+{
+  "sessionId": "cbcdec12-ec54-4fa0-8725-1d52c86d285a"
+}
+```
 
-- The visitor must be signed in, otherwise the route returns `401 Sign in to order by voice`.
-- The session must exist and must not belong to another account, otherwise the route returns `404 Session not found`.
-- The restaurant must be open.
-- Every call gets its own room, named `<sessionId>_<8 characters>`. The agent answers only the first call in a room, so a token cannot be used again after hanging up.
-- An account may start 10 calls in 10 minutes, an address 20 in an hour, and all visitors together `MAX_CALLS_PER_HOUR` (default 100) in an hour; after that the route answers `429`. Requests that fail the checks above do not count towards the total.
-- Every token gets its own participant identity, so a second client can never replace the first one in a call.
+Answers with a short-lived (15 minute) token for a new LiveKit room, and makes the record of the call. Nothing else is accepted in the body. The checks run in this order:
+
+1. The visitor is signed in, otherwise `401 Sign in to order by voice`.
+2. The session exists and does not belong to another account, otherwise `404 Session not found`. A guest's session joins the account.
+3. The restaurant is open, otherwise `400`.
+4. The account has no other call in progress, otherwise `409 You already have a call in progress`.
+5. The limits, otherwise `429`: 10 calls in 10 minutes for an account, 20 in an hour for an address, `MAX_CALLS_PER_HOUR` (default 100) in an hour for all visitors together. Only a request that passes the checks above counts.
+
+**One call at a time.** A call is in progress from the moment the agent joins it until it ends. A token that nobody has joined with is given up when the account asks for another call, or after 2 minutes. A call still marked as running `MAX_CALL_MINUTES` + 2 minutes after it started has crashed, and is closed as failed.
+
+The agent answers a token once: it closes the room when the record is not waiting for it, so a token cannot be used again after hanging up. Every call gets its own room, named `<sessionId>_<8 characters>`, and its own participant identity.
 
 Example response:
 
@@ -574,7 +580,7 @@ Example response:
 After successful placement:
 
 - The order is saved in MongoDB
-- The analytics record is linked to the order
+- An order placed by voice is linked to its call
 - The Redis cart is cleared
 - The session state becomes `order_placed`
 
@@ -624,59 +630,7 @@ Placing an order is atomic per session: the cart is checked, saved as an order a
 
 ## 11. Analytics
 
-Analytics are stored per voice session.
-
-Tracked values include:
-
-- Call duration
-- User and assistant turns
-- Prompt, completion, and total tokens
-- Cart updates
-- Tool calls and tool latency (the average ignores calls that measured 0 ms)
-- Latest cumulative LLM token usage
-- Errors
-- Order placement
-
-### Start analytics
-
-```http
-POST /analytics/:sessionId/start
-```
-
-### Record a turn
-
-```http
-POST /analytics/:sessionId/turn
-```
-
-Example request:
-
-```json
-{
-  "role": "user"
-}
-```
-
-Valid roles:
-
-```text
-user
-assistant
-```
-
-### End analytics
-
-```http
-POST /analytics/:sessionId/end
-```
-
-Example request:
-
-```json
-{
-  "status": "completed"
-}
-```
+The voice agent writes a record of every call while it runs (see [schema](schema.md)); the website writes nothing. The routes below only read, and are for admins. They count the calls that an agent took, from the release of call records on.
 
 ### Get summary
 
@@ -715,13 +669,13 @@ GET /analytics/sessions
 Returns the latest 100 calls as summaries **without** their timelines. `orderId` is populated with
 `total`, `orderStatus` and `orderNumber` only.
 
-### Get analytics by session (admin)
+### Get one call (admin)
 
 ```http
-GET /analytics/:sessionId
+GET /analytics/:callId
 ```
 
-Returns one call including its full `timelineEvents`.
+Returns one call including its `timelineEvents`: what was said, which tools ran and what went wrong. These are deleted after 90 days; the figures of the call stay.
 
 ---
 
@@ -730,7 +684,7 @@ Returns one call including its full `timelineEvents`.
 ```mermaid
 flowchart LR
     R[GET /restaurants] --> A[POST /sessions]
-    A --> B[POST /livekit/token/:sessionId]
+    A --> B[POST /calls]
     B --> C[Join LiveKit room]
     C --> D[Agent uses menu and cart tools]
     D --> E[Agent pushes cart_updated, frontend refetches GET /cart/:sessionId]
@@ -739,7 +693,7 @@ flowchart LR
     P --> G[POST /orders/:sessionId]
     G --> H[Order saved]
     H --> I[Cart cleared]
-    H --> J[Analytics linked]
+    H --> J[Voice order linked to its call]
 ```
 
 ---
@@ -839,7 +793,7 @@ Takes `currentPassword` and `newPassword`, and signs out every other device.
   - Sign-ins and password changes: 30 per address in 15 minutes. Passwords tried for one email address: 10 per visitor in 15 minutes, 100 in total in an hour
   - Orders: 10 per address and 5 per session in an hour
   - Cart changes, and saving customer details: 60 per address in a minute each
-  - Call events (`/analytics/:sessionId/*`): 120 per address in a minute, and only for an existing session
+  - Voice calls: see [Calls](#6-calls)
 - An order can hold at most 20 of one cart line, 50 lines and a total of ₹50,000.
 - A session id acts as the guest's secret: it unlocks that session's cart and orders until the session belongs to an account. Ids are random UUIDs, and the routes that list session ids are admin only.
 - The frontend may receive a short-lived LiveKit participant token.

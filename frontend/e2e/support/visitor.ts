@@ -49,6 +49,8 @@ export class Visitor {
   }
 
   async chooseFromMenu(item: string) {
+    // The menu of the last choice can still be closing, and a click then only finishes that.
+    await expect(this.page.getByRole("menu")).toHaveCount(0);
     await this.accountMenu.click();
     await this.page.getByRole("menuitem", { name: item }).click();
   }

@@ -5,10 +5,8 @@ import { clearLimits, redisStore } from "./support/redis.js";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { Analytics } from "../src/models/analytics.model.js";
 import { Restaurant } from "../src/models/restaurant.model.js";
 import { cartService } from "../src/services/index.js";
-import { isFirstCallInRoom, sessionIdFromRoomName } from "../src/utils/call-room.js";
 import { networkOf } from "../src/utils/network.js";
 
 const restaurantId = String((await createRestaurant())._id);
@@ -17,6 +15,8 @@ const caller = await signUp("caller@example.com");
 const secondCaller = await signUp("second-caller@example.com");
 
 const TOTAL = "rate:call-total:all";
+
+const askForCall = (browser: Browser, sessionId: string) => browser.post("/calls", { sessionId });
 
 beforeEach(clearLimits);
 
@@ -33,7 +33,7 @@ const assertLimit = (statuses: number[], limit: number, accepted: number) => {
 const callAgain = async (browser: Browser, sessionId: string) => {
   for (const key of redisStore.keys()) if (key.startsWith("rate:call:")) redisStore.delete(key);
 
-  return browser.post(`/livekit/token/${sessionId}`);
+  return askForCall(browser, sessionId);
 };
 
 describe("changes on screen", () => {
@@ -59,26 +59,15 @@ describe("changes on screen", () => {
   });
 });
 
-describe("events of a call", () => {
-  it("allows 120 a minute", async () => {
-    const browser = new Browser();
-    const path = `/analytics/${await createSession(restaurantId)}`;
+describe("the record of a call", () => {
+  it("cannot be written by the website", async () => {
+    const sessionId = await createSession(restaurantId);
 
-    assert.equal((await browser.post(`${path}/start`)).status, 200);
-    assert.equal((await browser.post(`${path}/turn`, { role: "hacker" })).status, 400);
-
-    clearLimits();
-    assertLimit(await repeat(121, () => browser.post(`${path}/turn`, { role: "user" })), 120, 200);
-  });
-
-  it("stores nothing for a session that does not exist", async () => {
     for (const event of ["start", "turn", "end"]) {
-      const answer = await new Browser().post(`/analytics/made-up/${event}`, { role: "user" });
+      const answer = await caller.post(`/analytics/${sessionId}/${event}`, { role: "user" });
 
       assert.equal(answer.status, 404);
     }
-
-    assert.equal(await Analytics.countDocuments({ sessionId: "made-up" }), 0);
   });
 });
 
@@ -89,12 +78,12 @@ describe("the token for a call", () => {
   it("opens one new room, for a short time and under a name of its own", async () => {
     const sessionId = await createSession(restaurantId);
     const [first, second] = [
-      (await caller.post(`/livekit/token/${sessionId}`)).data,
-      (await caller.post(`/livekit/token/${sessionId}`)).data,
+      (await askForCall(caller, sessionId)).data,
+      (await askForCall(caller, sessionId)).data,
     ];
     const claims = readToken(first.token);
 
-    assert.equal(sessionIdFromRoomName(first.room), sessionId);
+    assert.ok(first.room.startsWith(`${sessionId}_`));
     assert.notEqual(first.room, second.room);
     assert.equal(claims.video.room, first.room);
     assert.ok(claims.exp - claims.nbf <= 15 * 60);
@@ -102,18 +91,11 @@ describe("the token for a call", () => {
     assert.notEqual(claims.sub, readToken(second.token).sub);
   });
 
-  it("is answered once per room", async () => {
-    const answers = await Promise.all([1, 2, 3].map(() => isFirstCallInRoom("room_1")));
-
-    assert.equal(answers.filter(Boolean).length, 1);
-    assert.equal(await isFirstCallInRoom("room_2"), true);
-  });
-
   it("is refused while the restaurant is closed", async () => {
     const sessionId = await createSession(restaurantId);
 
     await Restaurant.updateOne({ _id: restaurantId }, { isOpen: false });
-    const { status, message } = await caller.post(`/livekit/token/${sessionId}`);
+    const { status, message } = await askForCall(caller, sessionId);
     await Restaurant.updateOne({ _id: restaurantId }, { isOpen: true });
 
     assert.equal(status, 400);
@@ -124,7 +106,7 @@ describe("the token for a call", () => {
     const sessionId = await createSession(restaurantId);
     const statuses = await repeat(11, (index) => {
       caller.address = `caller-${index}`;
-      return caller.post(`/livekit/token/${sessionId}`);
+      return askForCall(caller, sessionId);
     });
 
     assertLimit(statuses, 10, 200);
@@ -144,12 +126,12 @@ describe("the token for a call", () => {
 
     redisStore.set(TOTAL, { value: "99", expiresAt: Date.now() + 60_000 });
 
-    assert.equal((await caller.post(`/livekit/token/${sessionId}`)).status, 200);
-    assert.equal((await caller.post(`/livekit/token/${sessionId}`)).status, 429);
+    assert.equal((await askForCall(caller, sessionId)).status, 200);
+    assert.equal((await askForCall(caller, sessionId)).status, 429);
   });
 
   it("does not count towards that total for made-up sessions", async () => {
-    await repeat(9, (index) => caller.post(`/livekit/token/made-up-${index}`));
+    await repeat(9, (index) => askForCall(caller, `made-up-${index}`));
 
     assert.ok(!redisStore.has(TOTAL));
   });

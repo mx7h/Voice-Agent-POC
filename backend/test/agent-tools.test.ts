@@ -4,10 +4,13 @@ import { createSession, GUEST } from "./support/fixtures.js";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it, mock } from "node:test";
 
+import { Types } from "mongoose";
+
 import { AgentFunctions, type AgentClientMessage } from "../src/agent/functions.js";
 import { createAgentTools } from "../src/agent/tools.js";
-import { Analytics } from "../src/models/analytics.model.js";
-import { menuService, sessionService } from "../src/services/index.js";
+import { Call } from "../src/models/call.model.js";
+import { Order } from "../src/models/order.model.js";
+import { menuService, orderService, sessionService } from "../src/services/index.js";
 
 const restaurantId = String((await createRestaurant())._id);
 const pizzaId = String((await createPizza(restaurantId))._id);
@@ -22,6 +25,7 @@ const small = [{ groupName: "Size", name: "Small" }];
 const large = [{ groupName: "Size", name: "Large" }];
 
 let sessionId: string;
+let callId: string;
 /** What the agent sent to the customer's screen. */
 let messages: AgentClientMessage[];
 /** Calls a tool in the way the language model does. */
@@ -32,9 +36,20 @@ beforeEach(async () => {
   sessionId = await createSession(restaurantId);
   messages = [];
 
+  const call = await Call.create({
+    room: `room-${sessionId}`,
+    sessionId,
+    userId: new Types.ObjectId(),
+    restaurantId,
+    status: "active",
+    isOpen: true,
+  });
+  callId = String(call._id);
+
   const functions = new AgentFunctions({
     sessionId,
     restaurantId,
+    callId,
     notifyClient: (message) => messages.push(message),
   });
   const tools = createAgentTools(functions) as unknown as {
@@ -82,7 +97,7 @@ describe("the menu by voice", () => {
     assert.equal((await run("getMenuItem", { menuId: noodlesId })).success, false);
     assert.deepEqual((await run("searchMenu", { query: "noodles" })).items, []);
 
-    const theirs = await new AgentFunctions({ sessionId, restaurantId: other }).searchMenu(
+    const theirs = await new AgentFunctions({ sessionId, restaurantId: other, callId }).searchMenu(
       "noodles",
     );
     assert.equal((theirs.items as unknown[]).length, 1);
@@ -149,7 +164,7 @@ describe("the cart by voice", () => {
   });
 
   it("does not take an ended session for a missing line", async () => {
-    const functions = new AgentFunctions({ sessionId: "ended", restaurantId });
+    const functions = new AgentFunctions({ sessionId: "ended", restaurantId, callId });
 
     assert.match(
       String((await functions.removeFromCart({ cartItemId: "x" })).message),
@@ -194,6 +209,7 @@ describe("when something breaks during a call", () => {
     const functions = new AgentFunctions({
       sessionId,
       restaurantId,
+      callId,
       notifyClient: () => {
         throw new Error("connection lost");
       },
@@ -220,18 +236,53 @@ describe("when something breaks during a call", () => {
     assert.doesNotMatch(answer.message, /ECONNREFUSED|Mongo/);
   });
 
+  /** Written in the background, so that the customer does not wait for it. */
+  const waitForCall = async (isWritten: (call: Record<string, unknown>) => boolean) => {
+    for (let tries = 0; tries < 50; tries++) {
+      const call = await Call.findById(callId).lean().orFail();
+
+      if (isWritten(call)) return call;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    assert.fail("the call was not recorded");
+  };
+
   it("records which tools were used", async () => {
     await run("listMenu");
     await run("getCart");
 
-    // Written in the background, so that the customer does not wait for it.
-    for (let tries = 0; tries < 50; tries++) {
-      const call = await Analytics.findOne({ sessionId }).lean();
+    const call = await waitForCall(({ toolCalls }) => toolCalls === 2);
 
-      if (call?.toolCalls === 2) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    assert.equal(call.toolFailures, 0);
+  });
 
-    assert.fail("the tool calls were not recorded");
+  it("counts a failed tool, but not a question back to the customer", async () => {
+    await addPizza([]);
+    await run("removeFromCart", { cartItemId: "no-such-item" });
+
+    const call = await waitForCall(({ toolCalls }) => toolCalls === 2);
+
+    assert.equal(call.toolFailures, 1);
+  });
+
+  it("counts cart changes and links a voice order to the call", async () => {
+    await addPizza(small);
+    await run("placeOrder", { confirmed: true });
+
+    const call = await waitForCall(
+      ({ cartUpdates, orderId }) => cartUpdates === 1 && orderId !== undefined,
+    );
+    const order = await Order.findOne({ sessionId }).lean().orFail();
+
+    assert.equal(String(call.orderId), String(order._id));
+    assert.deepEqual([order.source, String(order.callId)], ["voice", callId]);
+  });
+
+  it("marks an order placed on screen as tapped", async () => {
+    await addPizza(small);
+    const order = await orderService.placeOrder(sessionId);
+
+    assert.deepEqual([order.source, order.callId], ["tap", undefined]);
   });
 });

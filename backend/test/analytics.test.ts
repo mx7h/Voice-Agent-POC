@@ -1,142 +1,174 @@
 import { createDish, createRestaurant, createSession } from "./support/fixtures.js";
 
 import assert from "node:assert/strict";
-import { describe, it, mock } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 
-import { Analytics } from "../src/models/analytics.model.js";
-import { analyticsService, cartService, orderService } from "../src/services/index.js";
+import { Types } from "mongoose";
+
+import { Call } from "../src/models/call.model.js";
+import { analyticsService, callService, cartService, orderService } from "../src/services/index.js";
 
 const restaurant = await createRestaurant();
 const restaurantId = String(restaurant._id);
+const dish = await createDish(restaurantId, { name: "Soup" });
 
-describe("a call", async () => {
-  const sessionId = "one-call";
+const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1000);
 
-  await analyticsService.startSession(sessionId);
-  await analyticsService.recordToolCall(sessionId, "listMenu", 0, true);
-  await analyticsService.recordToolCall(sessionId, "addToCart", 100, true);
-  await analyticsService.recordToolCall(sessionId, "placeOrder", 200, false);
-  await analyticsService.recordTurn(sessionId, "user", "hello there");
-  await analyticsService.recordTurn(sessionId, "assistant");
-  await analyticsService.recordCartUpdate(sessionId);
-  await analyticsService.recordTokenUsage(sessionId, { promptTokens: 10, completionTokens: 5 });
-  await analyticsService.recordError(sessionId, "boom");
-  await sleep(1100);
-  await analyticsService.endSession(sessionId, "completed");
-
-  const call = await analyticsService.getAnalytics(sessionId);
-
-  it("counts tools, turns, tokens and cart changes", () => {
-    assert.equal(call.toolCalls, 3);
-    assert.deepEqual([call.totalTurns, call.userTurns, call.assistantTurns], [2, 1, 1]);
-    assert.deepEqual([call.promptTokens, call.totalTokens], [10, 15]);
-    assert.equal(call.cartUpdates, 1);
+/** A call record as it looks after the server has made it and the agent has joined. */
+const createCall = async (details: object = {}) => {
+  const call = await Call.create({
+    room: `room-${new Types.ObjectId()}`,
+    sessionId: "session",
+    userId: new Types.ObjectId(),
+    restaurantId,
+    status: "active",
+    startedAt: secondsAgo(60),
+    isOpen: true,
+    ...details,
   });
 
-  it("leaves tools without a duration out of the average", () => {
-    assert.equal(call.averageLatency, 150);
+  return String(call._id);
+};
+
+/** Ends a call that has lasted exactly this long, however slow the set-up of the test is. */
+const endAfter = async (callId: string, seconds: number, reason: "customer_left" | "error") => {
+  await Call.updateOne({ _id: callId }, { startedAt: secondsAgo(seconds) });
+  await callService.end(callId, reason);
+};
+
+// One call that ended with an order, one that failed, one still running, and two nobody answered.
+const sessionId = await createSession(restaurantId);
+const ordered = await createCall({ sessionId, issuedAt: secondsAgo(300) });
+await cartService.addToCart(sessionId, String(dish._id), 1);
+const order = await orderService.placeOrder(sessionId, { callId: ordered });
+
+await callService.recordTurn(ordered, "user", "one soup please");
+await callService.recordTurn(ordered, "assistant", "Added.");
+await callService.recordToolCall(ordered, { toolName: "addToCart", latencyMs: 100, success: true });
+await callService.recordToolCall(ordered, {
+  toolName: "placeOrder",
+  latencyMs: 300,
+  success: true,
+});
+await callService.recordCartUpdate(ordered);
+await callService.recordTokenUsage(ordered, { promptTokens: 10, completionTokens: 5 });
+await callService.recordOrder(ordered, String(order._id));
+await endAfter(ordered, 60, "customer_left");
+
+const failed = await createCall({ issuedAt: secondsAgo(200) });
+await callService.recordError(failed, "stt_error: no connection");
+await endAfter(failed, 20, "error");
+
+const running = await createCall({ issuedAt: secondsAgo(100) });
+const unanswered = await createCall({ status: "abandoned", startedAt: undefined });
+const forgotten = await createCall({
+  status: "issued",
+  startedAt: undefined,
+  issuedAt: secondsAgo(200),
+});
+
+describe("the figures of all calls", () => {
+  it("counts the calls that an agent took", async () => {
+    const summary = await analyticsService.getSummary();
+
+    assert.deepEqual(
+      [summary.totalCalls, summary.completedCalls, summary.failedCalls, summary.activeCalls],
+      [3, 1, 1, 1],
+    );
+    assert.equal(summary.ordersPlaced, 1);
   });
 
-  it("keeps what happened in order", () => {
-    const types = call.timelineEvents.map(({ type }) => type);
+  it("adds up turns, tools, cart changes and tokens", async () => {
+    const summary = await analyticsService.getSummary();
 
-    assert.equal(types.length, 5);
-    assert.equal(types[3], "transcript");
+    assert.deepEqual(
+      [summary.totalTurns, summary.totalToolCalls, summary.totalCartUpdates],
+      [2, 2, 1],
+    );
+    assert.deepEqual(
+      [summary.totalPromptTokens, summary.totalCompletionTokens, summary.totalTokens],
+      [10, 5, 15],
+    );
   });
 
-  it("has a duration", () => {
-    assert.ok(call.durationSeconds >= 1 && call.callEndedAt);
+  it("averages the length of ended calls and the duration of tool calls", async () => {
+    const summary = await analyticsService.getSummary();
+
+    // 60 and 20 seconds; the running call does not count.
+    assert.equal(summary.averageDurationSeconds, 40);
+    assert.equal(summary.averageLatency, 200);
   });
 
-  it("does not exist for an unknown session", async () => {
-    await assert.rejects(analyticsService.getAnalytics("missing"), { statusCode: 404 });
+  it("gives up calls that nobody joined", async () => {
+    await analyticsService.getSummary();
+
+    assert.equal((await Call.findById(forgotten).lean())?.status, "abandoned");
   });
 });
 
-describe("the list and summary of calls", async () => {
-  const dish = await createDish(restaurantId, { name: "Soup" });
-  const sessionId = await createSession(restaurantId);
-
-  await analyticsService.startSession(sessionId, restaurantId);
-  await cartService.addToCart(sessionId, String(dish._id), 1);
-  const { _id: orderId, total } = await orderService.placeOrder(sessionId);
-  await analyticsService.recordOrderPlaced(sessionId, String(orderId));
-
-  it("lists calls without their transcripts", async () => {
+describe("the list of calls", () => {
+  it("has the calls that an agent took, newest first, without their transcripts", async () => {
     const calls = await analyticsService.getAllAnalytics();
 
-    assert.ok(calls.length > 0);
+    assert.deepEqual(
+      calls.map(({ _id }) => String(_id)),
+      [running, failed, ordered],
+    );
+    assert.ok(!calls.some(({ _id }) => String(_id) === unanswered));
     assert.ok(calls.every((call) => !("timelineEvents" in call)));
   });
 
-  it("shows the order of a call, without its dishes", async () => {
+  it("shows for each call what happened and what was ordered", async () => {
     const calls = await analyticsService.getAllAnalytics();
-    const order = calls.find((call) => call.sessionId === sessionId)?.orderId as unknown as object;
+    const call = calls.find(({ _id }) => String(_id) === ordered);
 
-    assert.ok("total" in order && order.total === total);
-    assert.ok(!("items" in order));
+    assert.ok(call);
+    assert.deepEqual(
+      [call.status, call.sessionId, call.orderPlaced, call.durationSeconds],
+      ["completed", sessionId, true, 60],
+    );
+    assert.deepEqual(
+      [call.totalTurns, call.userTurns, call.assistantTurns, call.totalTokens],
+      [2, 1, 1, 15],
+    );
+    assert.deepEqual([call.toolCalls, call.cartUpdates, call.averageLatency], [2, 1, 200]);
+    assert.ok(call.callStartedAt && call.callEndedAt);
+
+    const orderShown = call.orderId as unknown as object;
+
+    assert.ok("total" in orderShown && orderShown.total === order.total);
+    assert.ok(!("items" in orderShown));
   });
 
-  it("sums up all calls", async () => {
-    const summary = await analyticsService.getSummary();
+  it("shows the errors of a call", async () => {
+    const calls = await analyticsService.getAllAnalytics();
+    const call = calls.find(({ _id }) => String(_id) === failed);
 
-    assert.ok(summary.totalCalls >= 1);
-    assert.equal(typeof summary.averageLatency, "number");
-    assert.ok(!("_id" in summary));
+    assert.deepEqual(
+      call?.errors.map(({ message }) => message),
+      ["stt_error: no connection"],
+    );
   });
 });
 
-describe("writing analytics", () => {
-  it("creates one record when six writes come first at once", async () => {
-    await Promise.all(Array.from({ length: 6 }, () => analyticsService.startSession("race")));
+describe("one call", () => {
+  it("comes with its conversation and tools, in order", async () => {
+    const call = await analyticsService.getAnalytics(ordered);
 
-    assert.equal(await Analytics.countDocuments({ sessionId: "race" }), 1);
+    assert.deepEqual(
+      call.timelineEvents.map(({ type, text, toolName }) => [type, text ?? toolName]),
+      [
+        ["transcript", "one soup please"],
+        ["transcript", "Added."],
+        ["tool", "addToCart"],
+        ["tool", "placeOrder"],
+      ],
+    );
   });
 
-  it("never fails the call when the database does", async () => {
-    const update = mock.method(Analytics, "updateOne", () => {
-      throw new Error("database down");
-    });
-
-    await analyticsService.recordToolCall("one-call", "listMenu", 1, true);
-    assert.equal(update.mock.callCount(), 1);
-    update.mock.restore();
-  });
-
-  it("keeps the newest 500 events of a call", async () => {
-    const sessionId = "long-call";
-
-    await Analytics.collection.insertOne({
-      sessionId,
-      errors: [],
-      timelineEvents: Array.from({ length: 500 }, (_, index) => ({
-        type: "tool",
-        toolName: `tool-${index}`,
-      })),
-    });
-    await analyticsService.recordTurn(sessionId, "user", "newest");
-
-    const { timelineEvents } = await analyticsService.getAnalytics(sessionId);
-
-    assert.equal(timelineEvents.length, 500);
-    assert.equal(timelineEvents.at(-1)?.text, "newest");
-  });
-
-  it("counts a call once when it ends twice, and not the time until the next call", async () => {
-    const sessionId = "two-calls";
-    const durationAfterEnding = async () => {
-      await analyticsService.endSession(sessionId);
-      return (await analyticsService.getAnalytics(sessionId)).durationSeconds;
-    };
-
-    await analyticsService.startSession(sessionId, restaurantId);
-    await sleep(1100);
-    assert.equal(await durationAfterEnding(), 1);
-    assert.equal(await durationAfterEnding(), 1);
-
-    await sleep(1500);
-    await analyticsService.startSession(sessionId, restaurantId);
-    assert.equal(await durationAfterEnding(), 1);
+  it("is not found when there is no such call", async () => {
+    for (const id of [String(new Types.ObjectId()), "session", unanswered]) {
+      await assert.rejects(analyticsService.getAnalytics(id), { statusCode: 404 });
+    }
   });
 });

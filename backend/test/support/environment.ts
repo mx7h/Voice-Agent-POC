@@ -21,6 +21,7 @@ Object.assign(process.env, {
 });
 
 delete process.env.MAX_CALLS_PER_HOUR;
+delete process.env.MAX_CALL_MINUTES;
 
 // The app's own log lines would bury the results.
 if (!process.env.SHOW_LOGS) {

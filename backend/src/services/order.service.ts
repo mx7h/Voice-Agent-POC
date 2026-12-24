@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ORDER_STATUSES, type OrderStatus } from "../models/order.model.js";
 import { orderRepository } from "../repositories/index.js";
 
-import { analyticsService, restaurantService, sessionService } from "./index.js";
+import { restaurantService, sessionService } from "./index.js";
 
 import { ApiError } from "../utils/api-error.js";
 import { createEmptyCart } from "../utils/cart.js";
@@ -35,9 +35,10 @@ export class OrderService {
    *
    * The cart is checked, turned into an order and cleared under the session
    * lock, so a double click (or the UI and the voice agent ordering at the
-   * same time) can only ever create one order for one cart.
+   * same time) can only ever create one order for one cart. `callId` is given for
+   * an order placed by voice.
    */
-  async placeOrder(sessionId: string) {
+  async placeOrder(sessionId: string, { callId }: { callId?: string } = {}) {
     const { restaurantId } = await sessionService.getSession(sessionId);
     const restaurant = await restaurantService.requireOpenRestaurant(restaurantId);
 
@@ -73,6 +74,8 @@ export class OrderService {
         subtotal: cart.subtotal,
         tax: cart.tax,
         total: cart.total,
+        source: callId ? "voice" : "tap",
+        callId,
         orderStatus: "confirmed",
       });
 
@@ -81,8 +84,6 @@ export class OrderService {
 
       return created;
     });
-
-    void analyticsService.recordOrderPlaced(sessionId, order._id.toString());
 
     console.log("[ORDER PLACED]", {
       sessionId,

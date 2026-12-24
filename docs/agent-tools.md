@@ -33,7 +33,7 @@ The current ordering tools are:
 | `removeFromCart` | Remove one item line from the cart           |
 | `placeOrder`     | Place the order after explicit confirmation  |
 
-`getRestaurant` is used internally during startup and analytics. Clearing the whole cart is available in `CartService` and the REST API, but it is not a voice tool.
+`getRestaurant` is used internally during startup. Clearing the whole cart is available in `CartService` and the REST API, but it is not a voice tool.
 
 ---
 
@@ -51,7 +51,7 @@ type AgentToolResult = {
 
 Successful results are compact (see each tool below). Failures always carry a `message` and may carry extra data such as `missingModifierGroups`.
 
-Expected business errors (`ApiError`: empty cart, closed restaurant, invalid option, ...) become `success: false` with their customer-safe message. Unexpected errors are logged and recorded in analytics, and the model only sees "Something went wrong. Please try again."
+Expected business errors (`ApiError`: empty cart, closed restaurant, invalid option, ...) become `success: false` with their customer-safe message. Unexpected errors are logged and recorded with the call, and the model only sees "Something went wrong. Please try again."
 
 ---
 
@@ -538,7 +538,7 @@ The empty-cart check, the order creation and the cart clearing happen under one 
 After success:
 
 - Order is stored in MongoDB
-- Order analytics are updated
+- The order is linked to the call, with `source: "voice"`
 - Redis cart is cleared
 - Session state becomes `order_placed`
 - The browser is told over the LiveKit data channel (`{"type":"order_placed","orderId":"..."}`, topic `app`) so it can open the order page
@@ -564,14 +564,14 @@ It:
 1. Starts a latency timer
 2. Executes the service action
 3. Converts thrown errors into `success: false` (see section 2)
-4. Records the tool name, latency and success status **in the background** (never awaited, so analytics cannot delay the reply)
-5. Records unexpected failures in analytics
+4. Records the tool name, latency and success status with the call **in the background** (never awaited, so it cannot delay the reply). A question back to the customer counts as success
+5. Records unexpected failures with the call
 6. Prevents a tool error from crashing the agent worker
 
-Tool analytics include:
+A tool event of a call includes:
 
 ```text
-sessionId
+callId
 toolName
 latencyMs
 success

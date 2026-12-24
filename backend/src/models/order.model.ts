@@ -88,7 +88,6 @@ const orderSchema = new Schema(
     restaurantId: {
       type: Schema.Types.ObjectId,
       ref: "Restaurant",
-      index: true,
     },
 
     restaurantName: {
@@ -143,6 +142,18 @@ const orderSchema = new Schema(
       min: 0,
     },
 
+    // Missing for orders placed before calls were recorded.
+    source: {
+      type: String,
+      enum: ["voice", "tap"],
+    },
+
+    // The call a voice order was placed in.
+    callId: {
+      type: Schema.Types.ObjectId,
+      ref: "Call",
+    },
+
     orderStatus: {
       type: String,
       enum: ORDER_STATUSES,
@@ -157,5 +168,6 @@ const orderSchema = new Schema(
 
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ restaurantId: 1, createdAt: -1 });
 
 export const Order = model("Order", orderSchema);

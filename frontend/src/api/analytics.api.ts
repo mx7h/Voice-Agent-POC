@@ -26,18 +26,16 @@ export type AnalyticsSummary = {
 
 export type TimelineEvent = {
   _id?: string;
-  type: "transcript" | "tool" | "order" | "error";
+  type: "transcript" | "tool" | "error";
   role?: "user" | "assistant" | null;
   text?: string;
   toolName?: string;
-  toolInput?: unknown;
-  toolOutput?: unknown;
   latencyMs?: number;
   success?: boolean;
   createdAt?: string;
 };
 
-// A session as returned by the list endpoint: counters only, no timeline.
+// A call as returned by the list endpoint: counters only, no timeline.
 export type AnalyticsSession = {
   _id: string;
   sessionId: string;
@@ -58,7 +56,6 @@ export type AnalyticsSession = {
   promptTokens?: number;
   completionTokens?: number;
 
-  totalLatency?: number;
   averageLatency?: number;
 
   toolCalls?: number;
@@ -71,10 +68,9 @@ export type AnalyticsSession = {
   }[];
 
   createdAt?: string;
-  updatedAt?: string;
 };
 
-// The full session document, fetched per session via `getSession`.
+// The call with its timeline, fetched per call via `getCall`.
 export type AnalyticsSessionDetail = AnalyticsSession & {
   timelineEvents?: TimelineEvent[];
 };
@@ -90,20 +86,8 @@ export const analyticsApi = {
     return data;
   },
 
-  getSession: async (sessionId: string): Promise<AnalyticsSessionDetail> => {
-    const { data } = await api.get<AnalyticsSessionDetail>(`/analytics/${sessionId}`, asAdmin());
+  getCall: async (callId: string): Promise<AnalyticsSessionDetail> => {
+    const { data } = await api.get<AnalyticsSessionDetail>(`/analytics/${callId}`, asAdmin());
     return data;
-  },
-
-  start: async (sessionId: string) => {
-    await api.post(`/analytics/${sessionId}/start`);
-  },
-
-  recordTurn: async (sessionId: string, role: "user" | "assistant", text?: string) => {
-    await api.post(`/analytics/${sessionId}/turn`, { role, text });
-  },
-
-  end: async (sessionId: string, status: "completed" | "failed" = "completed") => {
-    await api.post(`/analytics/${sessionId}/end`, { status });
   },
 };

@@ -49,9 +49,6 @@ describe("a session of an account", () => {
         browser.send("DELETE", `/sessions/${id}`),
         browser.send("PUT", `/sessions/${id}/customer`, GUEST),
         browser.post(`/orders/${id}`),
-        browser.post(`/analytics/${id}/start`),
-        browser.post(`/analytics/${id}/turn`, { role: "user", text: "x" }),
-        browser.post(`/analytics/${id}/end`),
       ]);
 
     for (const stranger of [guest, other]) {
@@ -61,7 +58,7 @@ describe("a session of an account", () => {
       assert.equal(answers[0].message, "Session not found");
     }
 
-    assert.equal((await other.post(`/livekit/token/${id}`)).status, 404);
+    assert.equal((await other.post("/calls", { sessionId: id })).status, 404);
     assert.equal((await owner.get(`/cart/${id}`)).data.items.length, 1);
   });
 
@@ -98,18 +95,19 @@ describe("a session of an account", () => {
 
 describe("starting a call", () => {
   it("needs a login, and costs a guest nothing", async () => {
-    const { status, message } = await guest.post(`/livekit/token/${await startSession(guest)}`);
+    const sessionId = await startSession(guest);
+    const { status, message } = await guest.post("/calls", { sessionId });
 
     assert.deepEqual([status, message], [401, "Sign in to order by voice"]);
     assert.ok(![...redisStore.keys()].some((key) => key.startsWith("rate:call")));
   });
 
   it("cannot be done by opening an address, or from another website", async () => {
-    const path = `/livekit/token/${await startSession(owner)}`;
+    const body = { sessionId: await startSession(owner) };
 
-    assert.equal((await owner.get(path)).status, 404);
-    assert.equal((await owner.post(path, {}, EVIL)).status, 403);
-    assert.equal((await owner.post(path)).status, 200);
+    assert.equal((await owner.get("/calls")).status, 404);
+    assert.equal((await owner.post("/calls", body, EVIL)).status, 403);
+    assert.equal((await owner.post("/calls", body)).status, 200);
   });
 });
 

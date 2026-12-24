@@ -133,7 +133,7 @@ Main responsibilities:
 - Serve restaurant and menu data
 - Handle cart CRUD
 - Place and retrieve orders
-- Store and return analytics
+- Make the record of every voice call, and report the figures to admins
 - Expose REST endpoints to the frontend
 - Share Redis and MongoDB data with the LiveKit agent
 
@@ -158,7 +158,7 @@ The LiveKit agent runs as a cloud worker and receives a job when a customer join
 Main responsibilities:
 
 - Join the LiveKit room
-- Read the ordering session ID from the room name, and the restaurant from the session
+- Claim the call record of the room, once; it names the session and the restaurant. A room without one is closed
 - Offer only that restaurant's menu
 - End the call politely after `MAX_CALL_MINUTES` (default 10)
 - Receive customer audio
@@ -167,7 +167,8 @@ Main responsibilities:
 - Execute structured tools
 - Convert the response to speech using Deepgram
 - Publish agent audio and transcription back to the room
-- Record token and tool analytics
+- Write turns, tool calls, tokens, errors and how the call ended to the call record
+- LiveKit's own recording of audio and transcripts is switched off
 
 The agent does not need a direct inbound HTTP call from the backend. It connects outbound to LiveKit Cloud and receives room jobs automatically.
 
@@ -187,13 +188,14 @@ sequenceDiagram
     B->>R: Create session and empty cart
     B-->>F: sessionId
 
-    F->>B: POST /livekit/token/:sessionId
+    F->>B: POST /calls { sessionId }
+    B->>B: Make the call record
     B-->>F: token + LiveKit URL + room=sessionId_random
 
     F->>L: Connect with token
     L->>A: Dispatch room job
 
-    A->>A: sessionId = room name before "_"
+    A->>A: Claim the call record of the room
     A->>R: Read active session/cart
 ```
 
@@ -202,11 +204,10 @@ The following values must always match (the LiveKit participant identity is **no
 ```text
 Frontend Redux session ID
 Frontend active session ID
-LiveKit room name (the part before "_")
+Call record session ID
 Agent session ID
 Redis session key
 Cart refresh session ID
-Analytics session ID
 ```
 
 ## 5. Voice Pipeline

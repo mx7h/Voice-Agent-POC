@@ -75,6 +75,10 @@ export default function StatusBar() {
           ID: {sessionId ? `${sessionId.slice(0, 12)}…` : "—"}
         </div>
 
+        <Link to="/privacy" className="hover:underline">
+          Privacy
+        </Link>
+
         <Link to="/analytics" className="hover:underline">
           Staff analytics
         </Link>

@@ -10,6 +10,7 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 
 import app from "../../src/app.js";
 import { connectDB } from "../../src/config/mongodb.js";
+import { Call } from "../../src/models/call.model.js";
 import { Restaurant } from "../../src/models/restaurant.model.js";
 import { User } from "../../src/models/user.model.js";
 
@@ -36,7 +37,7 @@ Object.assign(process.env, {
 turnLimitsOff();
 await seed();
 await connectDB();
-await User.init();
+await Promise.all([User.init(), Call.init()]);
 await Restaurant.updateOne({ slug: "wok-and-bowl" }, { isOpen: false });
 
 express()

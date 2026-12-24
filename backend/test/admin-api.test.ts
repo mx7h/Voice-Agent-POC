@@ -6,9 +6,12 @@ import { clearLimits } from "./support/redis.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
+import { Types } from "mongoose";
+
+import { Call } from "../src/models/call.model.js";
 import { Restaurant } from "../src/models/restaurant.model.js";
 import { User } from "../src/models/user.model.js";
-import { analyticsService, cartService, orderService } from "../src/services/index.js";
+import { callService, cartService, orderService } from "../src/services/index.js";
 import { hashPassword } from "../src/utils/password.js";
 
 const restaurantId = String((await createRestaurant())._id);
@@ -17,7 +20,16 @@ const sessionId = await createSession(restaurantId);
 
 await cartService.addToCart(sessionId, soupId, 1);
 const orderId = String((await orderService.placeOrder(sessionId))._id);
-await analyticsService.recordTurn(sessionId, "user", "one soup please");
+const call = await Call.create({
+  room: "admin-test-room",
+  sessionId,
+  userId: new Types.ObjectId(),
+  restaurantId,
+  status: "active",
+  startedAt: new Date(),
+});
+const callId = String(call._id);
+await callService.recordTurn(callId, "user", "one soup please");
 
 const KEY = { "x-admin-key": "test-admin-key" };
 
@@ -33,7 +45,7 @@ const signInWithGoogle = async (email: string, claims: object = {}) => {
 const ROUTES: [method: string, path: string, body?: object][] = [
   ["GET", "/analytics/sessions"],
   ["GET", "/analytics/summary"],
-  ["GET", `/analytics/${sessionId}`],
+  ["GET", `/analytics/${callId}`],
   ["GET", "/orders"],
   ["GET", `/orders/${orderId}`],
   ["PATCH", `/orders/${orderId}/status`, { orderStatus: "preparing" }],
@@ -155,7 +167,7 @@ describe("what an admin can do", () => {
   const change = (path: string, body: object) => admin.send("PATCH", path, body, KEY);
 
   it("reads the transcript of a call", async () => {
-    const { data } = await admin.get(`/analytics/${sessionId}`, KEY);
+    const { data } = await admin.get(`/analytics/${callId}`, KEY);
 
     assert.ok(
       data.timelineEvents.some(({ text }: { text?: string }) => text === "one soup please"),

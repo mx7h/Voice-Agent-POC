@@ -119,9 +119,9 @@ test("calls are for visitors who signed in, and keep the cart", async ({ visitor
   await expect(cart.getByText("Idli Sambar")).toBeVisible();
 
   // There is no voice server, so the call ends here.
-  const token = page.waitForResponse("**/livekit/token/*");
+  const call = page.waitForResponse("**/api/v1/calls");
   await microphone.click();
-  expect((await token).status()).toBe(200);
+  expect((await call).status()).toBe(200);
   await expect(page.getByText("Connecting to voice agent...")).toBeVisible();
   await expect(page.getByText("Tap to talk to voice agent")).toBeVisible({ timeout: 25_000 });
   await expect(cart.getByText("Idli Sambar")).toBeVisible();

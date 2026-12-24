@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { randomUUID } from "crypto";
 
-import { analyticsService, menuService, sessionService } from "./index.js";
+import { menuService, sessionService } from "./index.js";
 
 import type {
   Cart,
@@ -148,8 +148,8 @@ export class CartService {
   }
 
   /**
-   * Applies a change to the cart under the session lock, recalculates the
-   * totals and records the analytics event (fire and forget).
+   * Applies a change to the cart under the session lock and recalculates the
+   * totals.
    */
   private async mutateCart<T>(
     sessionId: string,
@@ -161,8 +161,6 @@ export class CartService {
 
       return { cart: session.cart, result };
     });
-
-    void analyticsService.recordCartUpdate(sessionId);
 
     console.log("[CART UPDATED]", {
       sessionId,

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Mic, MicOff } from "lucide-react";
 import toast from "react-hot-toast";
+import { Link } from "react-router-dom";
 
 import { useCartPolling } from "@/hooks/useCartPolling";
 import { useOrderPlaced } from "@/hooks/useOrderPlaced";
-import { analyticsApi } from "@/api/analytics.api";
-import { livekitApi } from "@/api/livekit.api";
+import { callApi } from "@/api/call.api";
 
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import { setSessionError, withSession } from "@/redux/slices/sessionSlice";
@@ -17,8 +17,6 @@ import GuestDetailsDialog from "../order/GuestDetailsDialog";
 
 import type { LocalAudioTrack, RemoteTrack } from "livekit-client";
 import { createLocalAudioTrack, Room, RoomEvent, Track } from "livekit-client";
-
-type AnalyticsEndStatus = "completed" | "failed";
 
 // JSON messages the voice agent pushes on the LiveKit data channel, topic "app".
 type AppMessage =
@@ -77,19 +75,6 @@ export default function VoiceCallButton() {
 
   const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
 
-  const recordAnalyticsTurn = (role: "user" | "assistant", text: string) => {
-    const currentSessionId = sessionIdRef.current;
-    const transcriptText = text.trim();
-
-    if (!currentSessionId || !transcriptText) {
-      return;
-    }
-
-    void analyticsApi.recordTurn(currentSessionId, role, transcriptText).catch((error) => {
-      console.warn("[ANALYTICS TURN ERROR]", error);
-    });
-  };
-
   const appendTranscript = (role: "user" | "assistant", text: string) => {
     const transcriptText = text.trim();
 
@@ -104,8 +89,6 @@ export default function VoiceCallButton() {
         timestamp: new Date().toISOString(),
       }),
     );
-
-    recordAnalyticsTurn(role, transcriptText);
   };
 
   const removeRemoteAudioElements = useCallback(() => {
@@ -119,58 +102,46 @@ export default function VoiceCallButton() {
   }, []);
 
   // The single teardown for stop, unmount, failed start and connection loss.
-  const cleanupLiveKit = useCallback(
-    async (analyticsStatus: AnalyticsEndStatus = "completed") => {
-      const room = roomRef.current;
-      const localAudioTrack = localAudioTrackRef.current;
-      const voiceSessionId = sessionIdRef.current;
+  // The session is kept: the cart built during the call must survive hanging up.
+  const cleanupLiveKit = useCallback(async () => {
+    const room = roomRef.current;
+    const localAudioTrack = localAudioTrackRef.current;
 
-      roomRef.current = null;
-      localAudioTrackRef.current = null;
-      sessionIdRef.current = null;
+    roomRef.current = null;
+    localAudioTrackRef.current = null;
+    sessionIdRef.current = null;
 
-      toast.dismiss(RECONNECT_TOAST_ID);
+    toast.dismiss(RECONNECT_TOAST_ID);
 
-      try {
-        if (localAudioTrack) {
-          try {
-            if (room?.state === "connected") {
-              await room.localParticipant.unpublishTrack(localAudioTrack);
-            }
-          } catch (error) {
-            console.warn("Unable to unpublish microphone:", error);
+    try {
+      if (localAudioTrack) {
+        try {
+          if (room?.state === "connected") {
+            await room.localParticipant.unpublishTrack(localAudioTrack);
           }
-
-          localAudioTrack.stop();
+        } catch (error) {
+          console.warn("Unable to unpublish microphone:", error);
         }
 
-        removeRemoteAudioElements();
+        localAudioTrack.stop();
+      }
 
-        if (room) {
-          room.removeAllListeners();
+      removeRemoteAudioElements();
 
-          if (room.state !== "disconnected") {
-            await room.disconnect(true);
-          }
-        }
-      } catch (error) {
-        console.error("LiveKit cleanup error:", error);
-      } finally {
-        transcriptSegmentIdsRef.current.clear();
-        dispatch(setStatus("idle"));
+      if (room) {
+        room.removeAllListeners();
 
-        // The session is kept: the cart built during the call must survive hanging up.
-        if (voiceSessionId) {
-          try {
-            await analyticsApi.end(voiceSessionId, analyticsStatus);
-          } catch (error) {
-            console.warn("[ANALYTICS END ERROR]", error);
-          }
+        if (room.state !== "disconnected") {
+          await room.disconnect(true);
         }
       }
-    },
-    [dispatch, removeRemoteAudioElements],
-  );
+    } catch (error) {
+      console.error("LiveKit cleanup error:", error);
+    } finally {
+      transcriptSegmentIdsRef.current.clear();
+      dispatch(setStatus("idle"));
+    }
+  }, [dispatch, removeRemoteAudioElements]);
 
   const handleRemoteAudioTrack = (track: RemoteTrack) => {
     if (track.kind !== Track.Kind.Audio) {
@@ -269,14 +240,10 @@ export default function VoiceCallButton() {
       dispatch(setStatus("connecting"));
 
       const { voiceSessionId, token, url } = await dispatch(
-        withSession(async (id) => ({ voiceSessionId: id, ...(await livekitApi.getToken(id)) })),
+        withSession(async (id) => ({ voiceSessionId: id, ...(await callApi.start(id)) })),
       );
 
       sessionIdRef.current = voiceSessionId;
-
-      void analyticsApi.start(voiceSessionId).catch((error) => {
-        console.warn("[ANALYTICS START ERROR]", error);
-      });
 
       const room = new Room({
         adaptiveStream: true,
@@ -341,7 +308,7 @@ export default function VoiceCallButton() {
           return;
         }
 
-        void cleanupLiveKit("completed");
+        void cleanupLiveKit();
 
         if (wasConnected) {
           toast.error("Voice session disconnected");
@@ -365,7 +332,7 @@ export default function VoiceCallButton() {
     } catch (error) {
       console.error("LiveKit stream start error:", error);
 
-      await cleanupLiveKit("failed");
+      await cleanupLiveKit();
 
       // The sign-in dialog says so.
       if (isLoginEnded(error)) return;
@@ -388,14 +355,14 @@ export default function VoiceCallButton() {
   };
 
   const stop = async () => {
-    await cleanupLiveKit("completed");
+    await cleanupLiveKit();
 
     toast.success("Voice session ended");
   };
 
   useEffect(() => {
     return () => {
-      void cleanupLiveKit("completed");
+      void cleanupLiveKit();
     };
   }, [cleanupLiveKit]);
 
@@ -453,7 +420,11 @@ export default function VoiceCallButton() {
         {getStatusText()}
       </p>
       <p className="text-center text-xs text-muted-foreground">
-        Calls are transcribed to take your order and improve the service.
+        Calls are transcribed to take your order and improve the service.{" "}
+        {/* Leaving the page would end a call that is running. */}
+        <Link to="/privacy" target={recording ? "_blank" : undefined} className="underline">
+          How calls are handled
+        </Link>
       </p>
 
       <GuestDetailsDialog

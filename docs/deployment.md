@@ -287,6 +287,8 @@ ADMIN_API_KEY=a_long_random_string
 
 # Optional: voice calls that may start per hour, all visitors together (default 100)
 # MAX_CALLS_PER_HOUR=100
+# Only if the agent has another longest call than 10 minutes: the same number here
+# MAX_CALL_MINUTES=10
 ```
 
 Render normally provides its own runtime port. The backend should read:
@@ -534,6 +536,8 @@ GROQ_MODEL=llama-3.1-8b-instant
 
 ## 13. Deployment Order
 
+The backend, the website and the agent share the call records, so release them together, the backend and website first. A new agent refuses every call of a server from before call records. An agent from before call records still answers, but records nothing, so the one-call rule does not hold until it is replaced.
+
 The backend, the frontend and the voice agent share the session format, the room names and the API paths. When one of those changes, release all three together; a mix of old and new versions cannot take orders.
 
 Use this order to reduce configuration problems:
@@ -628,11 +632,10 @@ Confirm:
 Confirm:
 
 - The call count increases
-- Turns are recorded
-- Tool calls are recorded
-- Token usage is recorded
-- Order count increases
-- Duration and status are updated
+- Turns, tool calls and token usage of the call are recorded
+- Order count increases for an order placed by voice
+- After hanging up, the call shows its duration and `completed`
+- A second call from another tab, while one is running, is refused
 
 ---
 

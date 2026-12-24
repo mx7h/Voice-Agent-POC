@@ -1,4 +1,4 @@
-import { analyticsService, cartService, menuService, orderService } from "../services/index.js";
+import { callService, cartService, menuService, orderService } from "../services/index.js";
 import { CartItemNotFoundError } from "../services/cart.service.js";
 import { MissingModifiersError } from "../services/menu.service.js";
 import { CustomerDetailsRequiredError } from "../services/order.service.js";
@@ -18,6 +18,8 @@ export interface AgentFunctionContext {
   sessionId: string;
   /** The only restaurant whose menu this call can see. */
   restaurantId: string;
+  /** The record of this call. */
+  callId: string;
   notifyClient?: (message: AgentClientMessage) => void;
 }
 
@@ -125,6 +127,10 @@ export class AgentFunctions {
     return this.context.restaurantId;
   }
 
+  private get callId() {
+    return this.context.callId;
+  }
+
   async listMenu(): Promise<AgentToolResult> {
     return this.run("listMenu", async () => {
       const items = await menuService.getAvailableItems(this.restaurantId);
@@ -193,7 +199,7 @@ export class AgentFunctions {
           input.selectedModifiers,
         );
 
-        this.notifyClient({ type: "cart_updated" });
+        this.cartChanged();
 
         return {
           success: true,
@@ -230,7 +236,7 @@ export class AgentFunctions {
       try {
         const { cart, item } = await cartService.removeFromCart(this.sessionId, cartItemId);
 
-        this.notifyClient({ type: "cart_updated" });
+        this.cartChanged();
 
         return {
           success: true,
@@ -262,7 +268,9 @@ export class AgentFunctions {
       }
 
       try {
-        const order = await orderService.placeOrder(this.sessionId);
+        const order = await orderService.placeOrder(this.sessionId, { callId: this.callId });
+
+        void callService.recordOrder(this.callId, String(order._id));
 
         this.notifyClient({
           type: "order_placed",
@@ -293,6 +301,11 @@ export class AgentFunctions {
     });
   }
 
+  private cartChanged() {
+    void callService.recordCartUpdate(this.callId);
+    this.notifyClient({ type: "cart_updated" });
+  }
+
   private notifyClient(message: AgentClientMessage) {
     try {
       this.context.notifyClient?.(message);
@@ -306,7 +319,7 @@ export class AgentFunctions {
    *
    * Expected business errors (ApiError) become a `success: false` reply with
    * their customer-safe message; anything unexpected is logged and recorded.
-   * Analytics are fire-and-forget so they never delay the reply.
+   * The call record is written in the background so it never delays the reply.
    */
   private async run(
     toolName: string,
@@ -326,9 +339,9 @@ export class AgentFunctions {
       } else {
         console.error("[AGENT TOOL ERROR]", { toolName, error });
 
-        void analyticsService.recordError(
-          this.sessionId,
-          error instanceof Error ? error.message : "Unknown tool error",
+        void callService.recordError(
+          this.callId,
+          `${toolName}: ${error instanceof Error ? error.message : "Unknown tool error"}`,
         );
 
         result = {
@@ -338,12 +351,14 @@ export class AgentFunctions {
       }
     }
 
-    void analyticsService.recordToolCall(
-      this.sessionId,
+    // Asking the customer for something that is still missing is not a failed tool.
+    const isQuestion = result.requiresCustomerInput || result.requiresCustomerDetails;
+
+    void callService.recordToolCall(this.callId, {
       toolName,
-      Date.now() - startedAt,
-      result.success,
-    );
+      latencyMs: Date.now() - startedAt,
+      success: result.success || Boolean(isQuestion),
+    });
 
     return result;
   }
