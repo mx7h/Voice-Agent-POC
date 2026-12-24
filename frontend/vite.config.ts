@@ -14,7 +14,7 @@ export default defineConfig({
     host: "localhost",
     port: 8080,
     strictPort: true,
-    // The live site passes these on to the backend in the same way.
-    proxy: { "/api": "http://localhost:5000" },
+    // The live site passes these on to the backend in the same way. The browser tests bring their own.
+    proxy: { "/api": process.env.API_URL ?? "http://localhost:5000" },
   },
 });

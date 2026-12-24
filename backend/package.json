@@ -15,7 +15,9 @@
     "agent:start": "node --max-old-space-size=2048 dist/agent/index.js start",
     "start": "npm run agent:start",
     "start:all": "concurrently \"npm run server:start\" \"npm run agent:start\"",
-    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/*.test.ts\"",
+    "test:server": "tsx test/support/server.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
@@ -48,6 +50,7 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "globals": "^17.15.1",
+    "mongodb-memory-server-core": "^12.1.0",
     "prettier": "^3.9.5",
     "tsx": "^4.23.1",
     "typescript": "^5.9.2",

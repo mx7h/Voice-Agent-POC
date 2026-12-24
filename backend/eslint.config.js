@@ -44,6 +44,20 @@ export default defineConfig(
       ],
     },
   },
+  {
+    files: ["test/**/*.ts"],
+    rules: {
+      // The test runner itself waits for these.
+      "@typescript-eslint/no-floating-promises": [
+        "error",
+        {
+          allowForKnownSafeCalls: [
+            { from: "package", name: ["describe", "it"], package: "node:test" },
+          ],
+        },
+      ],
+    },
+  },
   // Must stay last: turns off every rule that conflicts with Prettier.
   eslintPluginPrettier,
 );

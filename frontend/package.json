@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "typecheck": "tsc --noEmit",
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "format:check": "prettier --check ."
   },
   "dependencies": {
@@ -70,7 +71,9 @@
     "vite-tsconfig-paths": "^6.1.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.32.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.16.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

@@ -156,6 +156,7 @@ Voice-Agent-POC/
 │   │   ├── services/
 │   │   ├── utils/
 │   │   └── server.ts
+│   ├── test/
 │   ├── Dockerfile
 │   ├── package.json
 │   └── tsconfig.json
@@ -168,7 +169,9 @@ Voice-Agent-POC/
 │   │   ├── redux/
 │   │   ├── types/
 │   │   └── utils/
+│   ├── e2e/
 │   ├── package.json
+│   ├── playwright.config.ts
 │   └── vite.config.ts
 ├── docs/
 └── README.md
@@ -322,6 +325,24 @@ Open:
 http://localhost:8080
 ```
 
+## Tests
+
+```bash
+cd backend
+npm test
+
+cd ../frontend
+npx playwright install chromium   # once
+npm test
+```
+
+- **Backend:** the real app and the agent's tools, against MongoDB in memory. The first run downloads MongoDB.
+- **Website:** a real browser, on a desktop and a phone screen, against the real backend. It needs the packages of both folders. To use an installed browser instead of downloading one, set `PLAYWRIGHT_CHANNEL`, for example to `msedge` or `chrome`.
+
+Both start their own databases and never read `.env`, so they cannot reach the live ones. There is no test for the conversation itself: that needs a real call.
+
+On every push GitHub runs the backend tests, and the format, lint and type checks and builds of both folders (`.github/workflows/tests.yml`). It does not run the browser tests: run those on your computer before a release.
+
 ## Backend Scripts
 
 ```json
@@ -336,7 +357,9 @@ http://localhost:8080
   "agent:start": "node --max-old-space-size=2048 dist/agent/index.js start",
   "start": "npm run agent:start",
   "start:all": "concurrently \"npm run server:start\" \"npm run agent:start\"",
-  "typecheck": "tsc --noEmit",
+  "test": "node --import tsx --test \"test/*.test.ts\"",
+  "test:server": "tsx test/support/server.ts",
+  "typecheck": "tsc --noEmit && tsc --noEmit -p test",
   "lint": "eslint .",
   "format": "prettier --write .",
   "format:check": "prettier --check ."

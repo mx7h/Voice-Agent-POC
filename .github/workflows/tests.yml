@@ -1,0 +1,34 @@
+# The tests bring their own databases, in memory: no secrets, and nothing live.
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # As in the Dockerfile.
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: Backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run format:check
+          npm run lint
+          npm run typecheck
+          npm run build
+          npm test
+      - name: Website
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run format:check
+          npm run lint
+          npm run typecheck
+          npm run build

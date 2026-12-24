@@ -6,6 +6,8 @@ npm-debug.log*
 node_modules
 dist
 dist-ssr
+test-results
+playwright-report
 *.local
 
 # Environment (the example file is tracked)
