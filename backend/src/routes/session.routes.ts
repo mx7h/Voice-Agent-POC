@@ -1,20 +1,23 @@
 import { Router } from "express";
 import { sessionController } from "../controllers/session.controller.js";
-import { ipKey, rateLimit } from "../middleware/rate-limit.middleware.js";
+import { limitPerVisitor } from "../middleware/rate-limit.middleware.js";
+import { MINUTE } from "../utils/request-limit.js";
 
 const router = Router();
 
-const MINUTE = 60;
-
 router.post(
   "/",
-  rateLimit({ name: "session", limit: 30, windowSeconds: 10 * MINUTE, key: ipKey }),
+  limitPerVisitor({ name: "session", limit: 30, windowSeconds: 10 * MINUTE }),
   sessionController.createSession,
 );
 
 router.get("/:sessionId", sessionController.getSession);
 
-router.put("/:sessionId/customer", sessionController.setCustomer);
+router.put(
+  "/:sessionId/customer",
+  limitPerVisitor({ name: "customer", limit: 60, windowSeconds: MINUTE }),
+  sessionController.setCustomer,
+);
 
 router.delete("/:sessionId", sessionController.deleteSession);
 

@@ -9,6 +9,12 @@ import { analyticsService, restaurantService, sessionService } from "./index.js"
 import { ApiError } from "../utils/api-error.js";
 import { createEmptyCart } from "../utils/cart.js";
 import { isObjectIdString } from "../utils/object-id.js";
+import { HOUR, useLimit } from "../utils/request-limit.js";
+
+/** Applies to orders placed on screen and by voice. */
+const ORDERS_PER_SESSION = { name: "order-session", limit: 5, windowSeconds: HOUR };
+
+const MAX_ORDER_TOTAL = 50_000;
 
 /**
  * Thrown when the guest has not filled in the details form yet. REST turns it
@@ -42,6 +48,15 @@ export class OrderService {
       if (!customer?.name || !customer.phone) {
         throw new CustomerDetailsRequiredError();
       }
+
+      if (!Number.isFinite(cart.total) || cart.total > MAX_ORDER_TOTAL) {
+        throw new ApiError(
+          StatusCodes.BAD_REQUEST,
+          `Orders above ₹${MAX_ORDER_TOTAL.toLocaleString("en-IN")} cannot be placed here. Please remove some items.`,
+        );
+      }
+
+      await useLimit(ORDERS_PER_SESSION, sessionId);
 
       const created = await orderRepository.createOrder({
         sessionId,

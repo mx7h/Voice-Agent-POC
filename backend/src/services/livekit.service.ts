@@ -6,8 +6,16 @@ import { restaurantService, sessionService } from "./index.js";
 
 import { ApiError } from "../utils/api-error.js";
 import { createCallRoomName } from "../utils/call-room.js";
+import { HOUR, useLimit } from "../utils/request-limit.js";
 
 const TOKEN_TTL = "15m";
+
+/** All visitors together, so the bill stays bounded even if somebody rotates addresses. */
+const ALL_CALLS = {
+  name: "call-total",
+  limit: Number(process.env.MAX_CALLS_PER_HOUR) || 100,
+  windowSeconds: HOUR,
+};
 
 export class LiveKitService {
   /**
@@ -16,6 +24,8 @@ export class LiveKitService {
    * - The session must exist: random room names cannot be used to start agent
    *   jobs (which cost STT / LLM / TTS credit).
    * - The restaurant must be open: the agent could not place an order otherwise.
+   * - Only requests that pass these checks count towards the hourly total, so
+   *   invalid ones cannot use up the calls of real customers.
    * - Every token gets its own identity, so a second client can never kick the
    *   first one out of the call by reusing its identity.
    */
@@ -29,6 +39,7 @@ export class LiveKitService {
 
     const { restaurantId } = await sessionService.getSession(sessionId);
     await restaurantService.requireOpenRestaurant(restaurantId);
+    await useLimit(ALL_CALLS, "all");
 
     const room = createCallRoomName(sessionId);
 

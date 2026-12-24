@@ -7,10 +7,11 @@ import path from "node:path";
 export default defineConfig({
   plugins: [react(), tailwindcss(), tsconfigPaths()],
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: { "@": path.resolve(import.meta.dirname, "./src") },
   },
   server: {
-    host: "::",
+    // This computer only. To test on a phone, run `npm run dev -- --host` on a trusted network.
+    host: "localhost",
     port: 8080,
     strictPort: true,
   },

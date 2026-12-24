@@ -201,7 +201,7 @@ The route creates a short-lived (15 minute) token for the LiveKit room associate
 - The session must exist, otherwise the route returns `404 Session not found`.
 - The restaurant must be open.
 - Every call gets its own room, named `<sessionId>_<8 characters>`.
-- An address may start 10 calls in 10 minutes, and all visitors together `MAX_CALLS_PER_HOUR` (default 100) in an hour; after that the route answers `429`.
+- An address may start 10 calls in 10 minutes and 20 in an hour, and all visitors together `MAX_CALLS_PER_HOUR` (default 100) in an hour; after that the route answers `429`. Requests that fail the checks above do not count towards the total.
 - Every token gets its own participant identity, so a second client can never replace the first one in a call.
 
 Example response:
@@ -732,7 +732,13 @@ flowchart LR
 
 - Never expose MongoDB, Redis, LiveKit secret, Groq, or Deepgram credentials to the frontend.
 - **Admin routes** (marked _admin_ above: analytics reads, listing every order, order status changes and restaurant updates) require the `x-admin-key` header to equal the backend's `ADMIN_API_KEY`.
-  - With `ADMIN_API_KEY` unset, admin routes stay open **only** outside production (local development; a warning is logged). When `NODE_ENV=production` and the key is unset they answer `503`.
+  - With `ADMIN_API_KEY` unset, admin routes answer `503`, in development too.
+  - After 10 wrong keys in 15 minutes an address gets `429`, even with the right key.
+- **Limits**, answered with `429`:
+  - Orders: 10 per address and 5 per session in an hour
+  - Cart changes, and saving customer details: 60 per address in a minute each
+  - Call events (`/analytics/:sessionId/*`): 120 per address in a minute, and only for an existing session
+- An order can hold at most 20 of one cart line, 50 lines and a total of ₹50,000.
   - The key is not part of the frontend. Staff type it on the analytics page, and it is kept in that browser tab only.
 - A session id acts as the caller's secret: it unlocks that session's cart, orders and LiveKit token. Ids are random UUIDs, and the routes that list session ids are admin only.
 - The frontend may receive a short-lived LiveKit participant token.

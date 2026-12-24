@@ -13,6 +13,10 @@ import type {
 import { ApiError } from "../utils/api-error.js";
 import { createEmptyCart, recalculateCart, roundMoney } from "../utils/cart.js";
 
+/** Applies to the whole cart line, also when it grows in several steps. */
+const MAX_QUANTITY = 20;
+const MAX_CART_LINES = 50;
+
 const normalize = (value: unknown) =>
   String(value ?? "")
     .trim()
@@ -84,11 +88,17 @@ export class CartService {
         (line) => line.menuId === menuItemId && modifiersKey(line.selectedModifiers) === lineKey,
       );
 
+      this.assertQuantity((existingItem?.quantity ?? 0) + itemQuantity, menuItem.name);
+
       if (existingItem) {
         existingItem.quantity += itemQuantity;
         existingItem.totalPrice = roundMoney(unitPrice * existingItem.quantity);
 
         return existingItem;
+      }
+
+      if (session.cart.items.length >= MAX_CART_LINES) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, "The cart is full.");
       }
 
       const newItem: CartItem = {
@@ -161,6 +171,15 @@ export class CartService {
     });
 
     return { cart, result };
+  }
+
+  private assertQuantity(quantity: number, itemName: string) {
+    if (quantity > MAX_QUANTITY) {
+      throw new ApiError(
+        StatusCodes.BAD_REQUEST,
+        `You can order at most ${MAX_QUANTITY} of ${itemName}.`,
+      );
+    }
   }
 
   private parseQuantity(value: unknown) {

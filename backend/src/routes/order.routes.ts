@@ -3,6 +3,8 @@ import type { NextFunction, Request, Response } from "express";
 
 import { getSessionScope, orderController } from "../controllers/order.controller.js";
 import { requireAdmin } from "../middleware/admin.middleware.js";
+import { limitPerVisitor } from "../middleware/rate-limit.middleware.js";
+import { HOUR } from "../utils/request-limit.js";
 
 const router = Router();
 
@@ -14,7 +16,11 @@ const sessionScopedOrAdmin = (req: Request, res: Response, next: NextFunction) =
   getSessionScope(req) ? next() : requireAdmin(req, res, next);
 
 // POST /api/v1/orders/:sessionId
-router.post("/:sessionId", orderController.placeOrder);
+router.post(
+  "/:sessionId",
+  limitPerVisitor({ name: "order", limit: 10, windowSeconds: HOUR }),
+  orderController.placeOrder,
+);
 
 // GET /api/v1/orders
 router.get("/", sessionScopedOrAdmin, orderController.getOrders);

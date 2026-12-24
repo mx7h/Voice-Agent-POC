@@ -10,6 +10,15 @@ export type AnalyticsStatus = "active" | "completed" | "failed";
 const MAX_TRANSCRIPT_CHARS = 2000;
 const SESSION_LIST_LIMIT = 100;
 
+/** Only the latest entries are kept, so one record cannot grow without end. */
+const MAX_TIMELINE_EVENTS = 500;
+const MAX_ERRORS = 50;
+
+const addToTimeline = (event: Record<string, unknown>) => ({
+  $each: [{ ...event, createdAt: new Date() }],
+  $slice: -MAX_TIMELINE_EVENTS,
+});
+
 /**
  * Order fields shown next to a call in the dashboard.
  */
@@ -111,12 +120,7 @@ export class AnalyticsService {
       ...(cleanText
         ? {
             $push: {
-              timelineEvents: {
-                type: "transcript",
-                role,
-                text: cleanText,
-                createdAt: new Date(),
-              },
+              timelineEvents: addToTimeline({ type: "transcript", role, text: cleanText }),
             },
           }
         : {}),
@@ -134,13 +138,7 @@ export class AnalyticsService {
         latencySamples: latencyMs > 0 ? 1 : 0,
       },
       $push: {
-        timelineEvents: {
-          type: "tool",
-          toolName,
-          latencyMs,
-          success,
-          createdAt: new Date(),
-        },
+        timelineEvents: addToTimeline({ type: "tool", toolName, latencyMs, success }),
       },
     });
   }
@@ -159,14 +157,13 @@ export class AnalyticsService {
         status: "completed",
       },
       $push: {
-        timelineEvents: {
+        timelineEvents: addToTimeline({
           type: "order",
           text: "Order placed successfully.",
           toolName: "placeOrder",
           toolOutput: { orderId },
           success: true,
-          createdAt: new Date(),
-        },
+        }),
       },
     });
   }
@@ -193,13 +190,8 @@ export class AnalyticsService {
   async recordError(sessionId: string, message: string) {
     await this.write("ERROR", sessionId, {
       $push: {
-        errors: { message, createdAt: new Date() },
-        timelineEvents: {
-          type: "error",
-          text: message,
-          success: false,
-          createdAt: new Date(),
-        },
+        errors: { $each: [{ message, createdAt: new Date() }], $slice: -MAX_ERRORS },
+        timelineEvents: addToTimeline({ type: "error", text: message, success: false }),
       },
       $set: { status: "failed" },
     });

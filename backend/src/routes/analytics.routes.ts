@@ -9,6 +9,9 @@ import {
   startAnalyticsController,
 } from "../controllers/analytics.controller.js";
 import { requireAdmin } from "../middleware/admin.middleware.js";
+import { limitPerVisitor } from "../middleware/rate-limit.middleware.js";
+import { requireSession } from "../middleware/session.middleware.js";
+import { MINUTE } from "../utils/request-limit.js";
 
 const router = Router();
 
@@ -17,8 +20,14 @@ router.get("/summary", requireAdmin, getAnalyticsSummaryController);
 router.get("/sessions", requireAdmin, getAllAnalyticsController);
 router.get("/:sessionId", requireAdmin, getSessionAnalyticsController);
 
-router.post("/:sessionId/start", startAnalyticsController);
-router.post("/:sessionId/turn", recordTurnController);
-router.post("/:sessionId/end", endAnalyticsController);
+// Written by the visitor's browser during a call, so only for a session that exists.
+const callEvent = [
+  limitPerVisitor({ name: "analytics", limit: 120, windowSeconds: MINUTE }),
+  requireSession,
+];
+
+router.post("/:sessionId/start", callEvent, startAnalyticsController);
+router.post("/:sessionId/turn", callEvent, recordTurnController);
+router.post("/:sessionId/end", callEvent, endAnalyticsController);
 
 export default router;
