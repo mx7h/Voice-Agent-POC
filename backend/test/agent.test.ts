@@ -105,6 +105,7 @@ const leaveWhileStarting = async (disconnectReason?: DisconnectReason) => {
 afterEach(() => {
   restore("start");
   restore("generateReply");
+  restore("say");
 });
 
 describe("the agent in a room", () => {
@@ -170,12 +171,27 @@ describe("the agent in a room", () => {
     assert.deepEqual(await leaveWhileStarting(), ["failed", "error", undefined]);
   });
 
+  // The model's chat template refuses a request in which the customer has not said anything.
+  it("greets the caller without asking the language model", async () => {
+    const { ctx, shutdownCallbacks } = jobIn(await issueCall());
+    voiceSession(async () => {});
+    const say = mock.method(voice.AgentSession.prototype, "say", () => ({}));
+    const reply = mock.method(voice.AgentSession.prototype, "generateReply", () => ({}));
+
+    await agent.entry(ctx as never);
+    for (const callback of shutdownCallbacks) await callback();
+
+    assert.equal(reply.mock.callCount(), 0);
+    assert.equal(say.mock.callCount(), 1);
+    assert.match(String(say.mock.calls[0].arguments[0]), /^Welcome to Test Diner\./);
+  });
+
   it("closes the call when its job ends", async () => {
     const roomName = await issueCall();
     const { ctx, shutdownCallbacks } = jobIn(roomName);
 
     voiceSession(async () => {});
-    mock.method(voice.AgentSession.prototype, "generateReply", () => ({}));
+    mock.method(voice.AgentSession.prototype, "say", () => ({}));
     await agent.entry(ctx as never);
 
     assert.equal((await callOf(roomName)).status, "active");

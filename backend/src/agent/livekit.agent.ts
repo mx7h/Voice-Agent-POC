@@ -10,7 +10,7 @@ import { connectRedis } from "../config/redis.js";
 
 import {
   buildAgentInstructions,
-  buildGreetingInstructions,
+  buildGreeting,
   CALL_LIMIT_MESSAGE,
   DETAILS_SAVED_INSTRUCTIONS,
 } from "./prompts.js";
@@ -208,10 +208,7 @@ export default defineAgent({
       /**
        * Initial greeting.
        */
-      agentSession.generateReply({
-        instructions: buildGreetingInstructions(restaurant.name),
-        allowInterruptions: true,
-      });
+      agentSession.say(buildGreeting(restaurant.name), { allowInterruptions: true });
     } catch (error) {
       await endCall("error");
       throw error;

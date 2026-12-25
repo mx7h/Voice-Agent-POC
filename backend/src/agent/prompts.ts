@@ -77,18 +77,11 @@ Only this restaurant's menu is available. For another restaurant, the customer h
 `;
 
 /**
- * One-off instruction for the opening line.
+ * The opening line. It is spoken as it is, not written by the model: before the customer has said
+ * anything, some models refuse the request.
  */
-export const buildGreetingInstructions = (restaurantName: string) => `
-Greet the customer now.
-
-Say:
-"Welcome to ${restaurantName}. How may I help you today? You can ask to hear the menu or place an order."
-
-Keep it short and natural.
-Do not read the menu yet.
-Do not mention internal IDs.
-`;
+export const buildGreeting = (restaurantName: string) =>
+  `Welcome to ${restaurantName}. How may I help you today? You can ask to hear the menu or place an order.`;
 
 /**
  * The customer submitted the details form while an order was waiting for it.
