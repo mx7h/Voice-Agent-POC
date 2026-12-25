@@ -1,7 +1,6 @@
 import "dotenv/config";
 
 import { defineAgent, voice } from "@livekit/agents";
-import * as openai from "@livekit/agents-plugin-openai";
 import * as deepgram from "@livekit/agents-plugin-deepgram";
 import { DisconnectReason, RoomEvent } from "@livekit/rtc-node";
 
@@ -15,6 +14,7 @@ import {
   DETAILS_SAVED_INSTRUCTIONS,
 } from "./prompts.js";
 import { followCall } from "./call-record.js";
+import { createLanguageModel } from "./language-model.js";
 import { AgentFunctions, type AgentClientMessage } from "./functions.js";
 import { createAgentTools } from "./tools.js";
 
@@ -153,16 +153,15 @@ export default defineAgent({
           language: "en",
         }),
 
-        llm: openai.LLM.withGroq({
-          apiKey: groqApiKey,
-          model: groqModel,
-          temperature: 0.2,
-        }),
+        llm: createLanguageModel(groqApiKey, groqModel),
 
         tts: new deepgram.TTS({
           apiKey: deepgramApiKey,
           model: "aura-2-asteria-en",
         }),
+
+        // A retry goes through every model again, so one is enough.
+        connOptions: { llmConnOptions: { maxRetry: 1 } },
 
         userAwayTimeout: 5 * 60 * 1000,
       });

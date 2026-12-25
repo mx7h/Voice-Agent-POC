@@ -74,6 +74,24 @@ describe("what the agent hears in a call", () => {
     assert.deepEqual([(await call()).promptTokens, (await call()).completionTokens], [250, 45]);
   });
 
+  // LiveKit lists each model, and the adapter that switches between them with the total.
+  it("counts tokens once when several language models answered", async () => {
+    const { agentSession, record, call } = await startCall();
+
+    agentSession.emit(SessionUsageUpdated, {
+      usage: {
+        modelUsage: [
+          { type: "llm_usage", model: "first", inputTokens: 100, outputTokens: 20 },
+          { type: "llm_usage", model: "FallbackAdapter", inputTokens: 350, outputTokens: 65 },
+          { type: "llm_usage", model: "second", inputTokens: 250, outputTokens: 45 },
+        ],
+      },
+    });
+    await record.end("customer_left");
+
+    assert.deepEqual([(await call()).promptTokens, (await call()).completionTokens], [350, 65]);
+  });
+
   it("notes errors of the speech and language services", async () => {
     const { agentSession, record, events } = await startCall();
 

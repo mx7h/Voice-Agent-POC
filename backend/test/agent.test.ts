@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, it, mock } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { initializeLogger, voice } from "@livekit/agents";
+import { initializeLogger, llm, voice } from "@livekit/agents";
 import { DisconnectReason, RoomEvent } from "@livekit/rtc-node";
 import { Types } from "mongoose";
 
@@ -148,6 +148,18 @@ describe("the agent in a room", () => {
     await assert.rejects(agent.entry(jobIn(await issueCall()).ctx as never), SessionStarted);
 
     assert.equal(start.mock.calls[0].arguments[0].record, false);
+  });
+
+  it("has other language models ready for when one is over its limit", async () => {
+    const start = voiceSession(async () => {
+      throw new SessionStarted();
+    });
+
+    await assert.rejects(agent.entry(jobIn(await issueCall()).ctx as never), SessionStarted);
+
+    const agentSession = start.mock.calls[0].this as voice.AgentSession;
+
+    assert.ok(agentSession.llm instanceof llm.FallbackAdapter);
   });
 
   it("notes a call that it could not take as failed, so that the account can call again", async () => {

@@ -668,7 +668,7 @@ Current approach:
 Possible provider failures:
 
 - Deepgram `401`: invalid or expired API key
-- Groq `429`: rate limit exceeded
+- Groq `429`: rate limit exceeded; the agent switches to its fallback models
 - Render cold start: initial API delay
 - Redis connectivity issue: cart/session unavailable
 - MongoDB connectivity issue: menu/order/analytics unavailable

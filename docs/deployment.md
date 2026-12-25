@@ -239,7 +239,9 @@ GROQ_MODEL=llama-3.1-8b-instant
 
 The selected model should support the tool-calling behavior required by the agent.
 
-Provider limits may cause `429` errors when token usage or request frequency exceeds the account limit.
+Groq limits each model separately. When `GROQ_MODEL` refuses a request, for example with a `429` because it is over its limit, `openai/gpt-oss-120b` takes over for the rest of the call, and then `openai/gpt-oss-20b`. The list is in `backend/src/agent/language-model.ts`. The customer only gets no answer when all of them refuse.
+
+Current limits: <https://console.groq.com/settings/limits>
 
 ---
 
@@ -706,7 +708,7 @@ lk agent deploy .
 
 ### Groq returns `429`
 
-Possible fixes:
+The agent has already tried its fallback models by then (see section 8). Possible fixes:
 
 - Reduce conversation history
 - Shorten instructions
